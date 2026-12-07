@@ -59,7 +59,8 @@ jobs:
         working-directory: packages/vscode
         run: |
           if [ -n "$OVSX_TOKEN" ]; then
-            npx ovsx publish conventionalize-vscode-*.vsix -p "$OVSX_TOKEN"
+            npx --yes ovsx create-namespace akil4 -p "$OVSX_TOKEN" || true
+            npx --yes ovsx publish conventionalize-vscode-*.vsix -p "$OVSX_TOKEN"
           else
             echo "OVSX_TOKEN not set; skipping Open VSX publish."
           fi
