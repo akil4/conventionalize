@@ -6,9 +6,9 @@ Generates Conventional Commit headers (`feat(core): subject`) directly from your
 
 ## How it works
 
-1. Stage your changes in the Source Control view (`git add`).
-2. Click the sparkle (`✨`) icon in the commit message box, or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
-3. The commit message appears in the input box. Review it, adjust if you want, and press `Ctrl+Enter` to commit.
+1. Open **Source Control** (`Ctrl+Shift+G`) and stage your changes (`+` or `git add`).
+2. Click the **Sparkle (`✨`)** button in the Source Control header (or next to **Staged Changes**), or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
+3. The commit message appears in the Source Control **Message** box. Review it, edit if you want, and press `Ctrl+Enter` (or click **Commit**).
 
 ---
 

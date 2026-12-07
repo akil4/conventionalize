@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 
 const commandsMap = new Map<string, (...args: any[]) => any>();
 const showErrorMessage = vi.fn();
@@ -279,5 +281,45 @@ describe('VS Code Extension', () => {
     expect(repo.inputBox.value).toBe('feat(auth): implement login functionality');
     expect(showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No VS Code language models/i));
     expect(appendLine).toHaveBeenCalledWith(expect.stringMatching(/fallbackReason:/));
+  });
+
+  it('reveals the Source Control view after populating the commit message box', async () => {
+    const repo = makeRepo();
+    getExtension.mockReturnValue({
+      isActive: true,
+      exports: { getAPI: () => ({ repositories: [repo], getRepository: () => repo }) },
+    });
+
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext();
+    activate(ctx as any);
+
+    await commandsMap.get('conventionalize.generate')!();
+
+    expect(executeCommand).toHaveBeenCalledWith('workbench.view.scm');
+  });
+
+  it('uses stable public SCM menus instead of proposed scm/inputBox in package.json', () => {
+    const pkgPath = path.resolve(process.cwd(), 'packages/vscode/package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const menus = pkg.contributes?.menus || {};
+
+    expect(menus['scm/inputBox']).toBeUndefined();
+    expect(menus['scm/title']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          command: 'conventionalize.generate',
+          group: 'navigation',
+        }),
+      ])
+    );
+    expect(menus['scm/resourceGroup/context']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          command: 'conventionalize.generate',
+          group: 'inline',
+        }),
+      ])
+    );
   });
 });

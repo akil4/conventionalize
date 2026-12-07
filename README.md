@@ -20,9 +20,9 @@ I wanted something in between: stage my changes, have it look at the actual diff
 
 ### In VS Code
 
-1. Stage your changes.
-2. Click the sparkle button right in the commit input box (or hit `Ctrl+Alt+C` / `Cmd+Alt+C`).
-3. It fills the box. Tweak if needed and commit.
+1. Open **Source Control** (`Ctrl+Shift+G`) and stage your changes.
+2. Click the **Sparkle** icon in the Source Control title bar / **Staged Changes** row (or hit `Ctrl+Alt+C` / `Cmd+Alt+C`).
+3. It fills the Source Control **Message** box. Tweak if needed and commit.
 
 If you have GitHub Copilot enabled in VS Code, it uses that. If not, it uses fast local heuristics (offline, zero API keys needed), or your own Gemini / OpenAI key saved via `Conventionalize: Set API Key`.
 

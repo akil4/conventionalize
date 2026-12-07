@@ -2,7 +2,7 @@
   "name": "conventionalize-vscode",
   "displayName": "Conventionalize: Conventional Commits Generator",
   "description": "Generate Conventional Commits from staged diffs using offline heuristics, VS Code Language Models (Copilot), Gemini, or OpenAI.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "akil4",
   "license": "MIT",
   "icon": "assets/icon.png",
@@ -66,18 +66,30 @@
       }
     ],
     "menus": {
-      "scm/inputBox": [
+      "scm/title": [
         {
           "command": "conventionalize.generate",
           "when": "scmProvider == git",
-          "group": "inline"
-        }
-      ],
-      "scm/title": [
+          "group": "navigation"
+        },
         {
           "command": "conventionalize.generateAndCommit",
           "when": "scmProvider == git",
+          "group": "1_conventionalize@1"
+        }
+      ],
+      "scm/sourceControl": [
+        {
+          "command": "conventionalize.generate",
+          "when": "scmProvider == git",
           "group": "navigation"
+        }
+      ],
+      "scm/resourceGroup/context": [
+        {
+          "command": "conventionalize.generate",
+          "when": "scmProvider == git && scmResourceGroup == index",
+          "group": "inline"
         }
       ],
       "commandPalette": [

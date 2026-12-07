@@ -228,6 +228,13 @@ async function handleGenerateCommit(
 
         const formattedMessage = formatFullCommitMessage(result.commit, includeBody);
         repo.inputBox.value = formattedMessage;
+        if (!willCommit) {
+          try {
+            await vscode.commands.executeCommand('workbench.view.scm');
+          } catch {
+            // Ignore if SCM view command is unavailable
+          }
+        }
 
         outputChannel.appendLine(
           `[${new Date().toISOString()}] provider=${result.providerUsed} fallback=${result.usedFallback} message="${formattedMessage.split('\n')[0]}"`
