@@ -24,7 +24,7 @@ I wanted something in between: stage my changes, have it look at the actual diff
 2. Click the sparkle button right in the commit input box (or hit `Ctrl+Alt+C` / `Cmd+Alt+C`).
 3. It fills the box. Tweak if needed and commit.
 
-If you have GitHub Copilot enabled in VS Code, it uses that. If not, it uses fast local heuristics (offline, zero API keys needed), or your own Gemini / OpenAI key from settings.
+If you have GitHub Copilot enabled in VS Code, it uses that. If not, it uses fast local heuristics (offline, zero API keys needed), or your own Gemini / OpenAI key saved via `Conventionalize: Set API Key`.
 
 ### In the terminal
 
@@ -119,8 +119,7 @@ npm test
 To build the `.vsix` extension:
 
 ```bash
-cd packages/vscode
-npx vsce package
+npm run package:vscode
 ```
 
 ---
