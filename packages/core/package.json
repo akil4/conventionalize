@@ -4,6 +4,16 @@
   "description": "Core Diff-to-Conventional Commit parsing, heuristics, and classification engine.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./pure": {
+      "types": "./dist/pure.d.ts",
+      "default": "./dist/pure.js"
+    }
+  },
   "type": "module",
   "scripts": {
     "build": "tsc",

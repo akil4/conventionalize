@@ -1,5 +1,42 @@
 import { CommitMessage, ConventionalCommitType, ParsedDiff } from './types.js';
 
+export function formatCommitHeader(
+  commit: Pick<CommitMessage, 'type' | 'scope' | 'isBreaking' | 'subject'>
+): string {
+  const formattedScope = commit.scope ? `(${commit.scope})` : '';
+  const breakingBang = commit.isBreaking ? '!' : '';
+  return `${commit.type}${formattedScope}${breakingBang}: ${commit.subject}`;
+}
+
+export function formatFullCommitMessage(commit: CommitMessage, includeBody = false): string {
+  const sections = [formatCommitHeader(commit)];
+  if (includeBody && commit.body) {
+    sections.push(commit.body);
+  }
+  if (commit.isBreaking && commit.breakingMessage) {
+    sections.push(`BREAKING CHANGE: ${commit.breakingMessage}`);
+  }
+  return sections.join('\n\n');
+}
+
+function extractChangedContent(diff: ParsedDiff): string {
+  const raw = diff.rawDiff || '';
+  const looksLikeUnifiedPatch =
+    /^diff --git /m.test(raw) || /^@@ /m.test(raw) || /^\+\+\+ /m.test(raw);
+
+  if (!looksLikeUnifiedPatch) {
+    return raw;
+  }
+
+  const addedLines = raw
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+    .map((line) => line.slice(1));
+
+  return addedLines.length > 0 ? addedLines.join('\n') : raw;
+}
+
 export function inferScope(filenames: string[]): string | undefined {
   if (!filenames || filenames.length === 0) return undefined;
 
@@ -33,6 +70,8 @@ export function inferScope(filenames: string[]): string | undefined {
 
 export function classifyDiff(diff: ParsedDiff, ticketPrefix?: string): CommitMessage {
   const filenames = diff.files.map((f) => f.filename);
+  const changedContent = extractChangedContent(diff);
+  const changedLower = changedContent.toLowerCase();
   const rawLower = diff.rawDiff.toLowerCase();
 
   const isBreaking =
@@ -49,10 +88,12 @@ export function classifyDiff(diff: ParsedDiff, ticketPrefix?: string): CommitMes
   let type: ConventionalCommitType = 'chore';
   let subject = 'update files';
 
-  const isAllTests = filenames.length > 0 && filenames.every(
-    (f) => f.includes('test') || f.includes('spec') || f.startsWith('tests/')
-  );
-  if (isAllTests || rawLower.includes('describe(') || rawLower.includes('it(') || rawLower.includes('expect(')) {
+  const isAllTests =
+    filenames.length > 0 &&
+    filenames.every((f) => /(?:^|[\/._-])(test|spec)s?(?:[\/._-]|$)/i.test(f));
+  const hasTestAssertions = /\b(?:describe|it|expect)\s*\(/i.test(changedContent);
+
+  if (isAllTests || hasTestAssertions) {
     type = 'test';
     const mainTestFile = filenames[0] || 'test';
     subject = `add/update tests for ${mainTestFile.replace(/^.*[\\\/]/, '')}`;
@@ -63,7 +104,7 @@ export function classifyDiff(diff: ParsedDiff, ticketPrefix?: string): CommitMes
     type = 'docs';
     const docFile = filenames[0] || 'documentation';
     subject = `update ${docFile.replace(/^.*[\\\/]/, '')} documentation`;
-  } else if (filenames.some((f) => f.startsWith('.github/') || f.includes('docker') || f.includes('.ci'))) {
+  } else if (filenames.some((f) => f.startsWith('.github/') || f.toLowerCase().includes('docker') || f.includes('.ci'))) {
     type = 'ci';
     subject = 'update continuous integration workflows';
   } else if (
@@ -79,12 +120,7 @@ export function classifyDiff(diff: ParsedDiff, ticketPrefix?: string): CommitMes
     type = 'build';
     subject = 'update dependencies and build configuration';
   } else if (
-    rawLower.includes('fix') ||
-    rawLower.includes('bug') ||
-    rawLower.includes('error') ||
-    rawLower.includes('handlefix') ||
-    rawLower.includes('null pointer') ||
-    rawLower.includes('exception')
+    /\b(?:fix(?:es|ed)?|bug(?:fix)?|hotfix|handlefix|null pointer|exception)\b/i.test(changedLower)
   ) {
     type = 'fix';
     const targetFile = filenames[0] ? filenames[0].replace(/^.*[\\\/]/, '') : 'component';
@@ -109,29 +145,24 @@ export function classifyDiff(diff: ParsedDiff, ticketPrefix?: string): CommitMes
   }
 
   const scope = inferScope(filenames);
-  const formattedScope = scope ? `(${scope})` : '';
-  const breakingBang = isBreaking ? '!' : '';
 
-  const header = `${type}${formattedScope}${breakingBang}: ${subject}`;
-  let formatted = header;
   let body: string | undefined = undefined;
-
   if (diff.files.length > 0) {
-    body = `Changed ${diff.changedFilesCount} file(s) with ${diff.totalAdditions} addition(s) and ${diff.totalDeletions} deletion(s).\nFiles:\n` +
+    body =
+      `Changed ${diff.changedFilesCount} file(s) with ${diff.totalAdditions} addition(s) and ${diff.totalDeletions} deletion(s).\nFiles:\n` +
       diff.files.map((f) => `- ${f.status}: ${f.filename} (+${f.additions}/-${f.deletions})`).join('\n');
   }
 
-  if (isBreaking && breakingMessage) {
-    formatted += `\n\nBREAKING CHANGE: ${breakingMessage}`;
-  }
-
-  return {
+  const commit: CommitMessage = {
     type,
     scope,
     isBreaking,
     subject,
     body,
     breakingMessage,
-    formatted,
+    formatted: '',
   };
+  commit.formatted = formatFullCommitMessage(commit, false);
+
+  return commit;
 }

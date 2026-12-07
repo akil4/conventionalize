@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import inquirer from 'inquirer';
 import {
   executeCommit,
+  formatFullCommitMessage,
   getRepoInfo,
   logCommit,
   CommitMessage,
@@ -122,10 +123,7 @@ export async function startInteractiveCommit(
     }
 
     if (action === 'commit') {
-      let finalMessage = currentCommit.formatted;
-      if (config.includeBody && currentCommit.body) {
-        finalMessage += `\n\n${currentCommit.body}`;
-      }
+      const finalMessage = formatFullCommitMessage(currentCommit, Boolean(config.includeBody));
 
       console.log(chalk.gray('\nExecuting git commit...'));
       executeCommit(finalMessage);

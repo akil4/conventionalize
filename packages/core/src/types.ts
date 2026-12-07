@@ -51,6 +51,13 @@ export interface ConfigOptions {
   customTypeRules?: Record<string, string[]>;
 }
 
+export interface CommitGenerationResult {
+  commit: CommitMessage;
+  providerUsed: ConfigOptions['provider'];
+  usedFallback: boolean;
+  fallbackReason?: string;
+}
+
 export interface LoggedCommit {
   id: string;
   repoName: string;

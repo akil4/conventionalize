@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyDiff, inferScope, ParsedDiff } from '@conventionalize/core';
+import { classifyDiff, inferScope, formatFullCommitMessage, ParsedDiff } from '@conventionalize/core';
 
 describe('inferScope', () => {
   it('extracts folder name as scope from standard src structure', () => {
@@ -127,5 +127,98 @@ describe('classifyDiff', () => {
     expect(commit.isBreaking).toBe(true);
     expect(commit.formatted).toContain('!');
     expect(commit.formatted).toContain('BREAKING CHANGE:');
+  });
+
+  it('does not misclassify added features containing prefix or standard Error handling as fix', () => {
+    const mockDiff: ParsedDiff = {
+      files: [
+        {
+          filename: 'src/auth/token.ts',
+          status: 'added',
+          additions: 10,
+          deletions: 0,
+          patch:
+            'new file mode 100644\n' +
+            '+++ b/src/auth/token.ts\n' +
+            '+export function formatPrefix(prefix: string) {\n' +
+            '+  if (!prefix) throw new Error("missing");\n' +
+            '+  return prefix;\n' +
+            '+}',
+        },
+      ],
+      totalAdditions: 10,
+      totalDeletions: 0,
+      changedFilesCount: 1,
+      rawDiff:
+        'diff --git a/src/auth/token.ts b/src/auth/token.ts\n' +
+        'new file mode 100644\n' +
+        '+++ b/src/auth/token.ts\n' +
+        '+export function formatPrefix(prefix: string) {\n' +
+        '+  if (!prefix) throw new Error("missing");\n' +
+        '+  return prefix;\n' +
+        '+}',
+    };
+
+    const commit = classifyDiff(mockDiff);
+    expect(commit.type).toBe('feat');
+    expect(commit.scope).toBe('auth');
+  });
+
+  it('ignores unchanged context lines containing fix/test keywords when classifying real diffs', () => {
+    const rawDiff =
+      'diff --git a/src/api/client.ts b/src/api/client.ts\n' +
+      '--- a/src/api/client.ts\n' +
+      '+++ b/src/api/client.ts\n' +
+      '@@ -1,4 +1,10 @@\n' +
+      ' // TODO: fix timeout later, expect(client) to retry\n' +
+      '+export function postEvent() {}\n' +
+      '+export function getEvent() {}\n' +
+      '+export function listEvents() {}\n';
+
+    const mockDiff: ParsedDiff = {
+      files: [
+        {
+          filename: 'src/api/client.ts',
+          status: 'modified',
+          additions: 3,
+          deletions: 0,
+          patch: rawDiff,
+        },
+      ],
+      totalAdditions: 3,
+      totalDeletions: 0,
+      changedFilesCount: 1,
+      rawDiff,
+    };
+
+    const commit = classifyDiff(mockDiff);
+    expect(commit.type).toBe('feat');
+    expect(commit.scope).toBe('api');
+  });
+
+  it('formats body before BREAKING CHANGE footer', () => {
+    const mockDiff: ParsedDiff = {
+      files: [
+        {
+          filename: 'src/api.ts',
+          status: 'modified',
+          additions: 5,
+          deletions: 10,
+          patch: '+// BREAKING CHANGE: drop v1 endpoint',
+        },
+      ],
+      totalAdditions: 5,
+      totalDeletions: 10,
+      changedFilesCount: 1,
+      rawDiff: '+// BREAKING CHANGE: drop v1 endpoint',
+    };
+
+    const commit = classifyDiff(mockDiff);
+    const full = formatFullCommitMessage(commit, true);
+    const bodyIdx = full.indexOf('Changed 1 file(s)');
+    const breakingIdx = full.indexOf('BREAKING CHANGE:');
+    expect(bodyIdx).toBeGreaterThan(-1);
+    expect(breakingIdx).toBeGreaterThan(bodyIdx);
+    expect(full.match(/BREAKING CHANGE:/g)).toHaveLength(1);
   });
 });

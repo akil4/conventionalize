@@ -71,4 +71,39 @@ index 1234567..0000000
     expect(result.files[0].status).toBe('deleted');
     expect(result.files[0].deletions).toBe(2);
   });
+
+  it('parses filenames with spaces, quotes, and CRLF line endings', () => {
+    const rawDiff =
+      'diff --git a/src/my file.ts b/src/my file.ts\r\n' +
+      'index 1234567..89abcde 100644\r\n' +
+      '--- a/src/my file.ts\r\n' +
+      '+++ b/src/my file.ts\r\n' +
+      '@@ -1 +1,2 @@\r\n' +
+      ' export const a = 1;\r\n' +
+      '+export const b = 2;\r\n' +
+      'diff --git "a/docs/user guide.md" "b/docs/user guide.md"\r\n' +
+      'new file mode 100644\r\n' +
+      '--- /dev/null\r\n' +
+      '+++ "b/docs/user guide.md"\r\n' +
+      '@@ -0,0 +1 @@\r\n' +
+      '+# Guide\r\n';
+
+    const result = parseGitDiff(rawDiff);
+    expect(result.changedFilesCount).toBe(2);
+    expect(result.files[0].filename).toBe('src/my file.ts');
+    expect(result.files[1].filename).toBe('docs/user guide.md');
+    expect(result.files[1].status).toBe('added');
+  });
+
+  it('parses renamed files using rename to header', () => {
+    const rawDiff = `diff --git a/src/old name.ts b/src/new name.ts
+similarity index 100%
+rename from src/old name.ts
+rename to src/new name.ts
+`;
+    const result = parseGitDiff(rawDiff);
+    expect(result.changedFilesCount).toBe(1);
+    expect(result.files[0].filename).toBe('src/new name.ts');
+    expect(result.files[0].status).toBe('renamed');
+  });
 });
