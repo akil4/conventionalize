@@ -16,7 +16,7 @@ Generates Conventional Commit headers (`feat(core): subject`) directly from your
 
 - **Offline Heuristics (default)**: Zero network calls, zero API keys. Classifies based on file paths, changed symbols, and diff hunks.
 - **VS Code Language Models (`vscode.lm`)**: If you already use GitHub Copilot in VS Code, it will use your active Copilot model without needing extra API keys.
-- **Gemini / OpenAI**: You can also plug in your own Gemini or OpenAI API key in the extension settings.
+- **Gemini / OpenAI**: Run `Conventionalize: Set API Key` from the Command Palette (`Ctrl+Shift+P`) to save your Gemini or OpenAI key securely in VS Code SecretStorage.
 
 ---
 

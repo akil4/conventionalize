@@ -14,7 +14,8 @@
     "build:vscode": "npm run build --workspace=conventionalize-vscode",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package:vscode": "npm run build:vscode && vsce package --no-git-tag-version --no-dependencies",
+    "typecheck": "npm run typecheck --workspace=conventionalize-vscode",
+    "package:vscode": "npm run build:vscode && npm run package --workspace=conventionalize-vscode",
     "prepare": "npm run build:core"
   },
   "keywords": [

@@ -5,13 +5,22 @@
   "version": "1.0.0",
   "publisher": "akil4",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "homepage": "https://github.com/akil4/conventionalize#readme",
+  "bugs": {
+    "url": "https://github.com/akil4/conventionalize/issues"
+  },
+  "qna": "marketplace",
   "repository": {
     "type": "git",
     "url": "https://github.com/akil4/conventionalize"
   },
   "engines": {
-    "vscode": "^1.84.0"
+    "vscode": "^1.90.0"
   },
+  "extensionDependencies": [
+    "vscode.git"
+  ],
   "categories": [
     "SCM Providers",
     "Programming Languages",
@@ -26,14 +35,14 @@
     "ai",
     "diff"
   ],
-  "activationEvents": [
-    "onStartupFinished"
-  ],
+  "activationEvents": [],
   "main": "./dist/extension.js",
   "scripts": {
     "vscode:prepublish": "npm run build",
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node",
-    "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --watch"
+    "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --watch",
+    "typecheck": "tsc --noEmit",
+    "package": "vsce package --no-dependencies"
   },
   "contributes": {
     "commands": [
@@ -48,6 +57,10 @@
         "icon": "$(git-commit)"
       },
       {
+        "command": "conventionalize.setApiKey",
+        "title": "Conventionalize: Set API Key"
+      },
+      {
         "command": "conventionalize.openSettings",
         "title": "Conventionalize: Open Settings"
       }
@@ -56,12 +69,14 @@
       "scm/inputBox": [
         {
           "command": "conventionalize.generate",
+          "when": "scmProvider == git",
           "group": "inline"
         }
       ],
       "scm/title": [
         {
-          "command": "conventionalize.generate",
+          "command": "conventionalize.generateAndCommit",
+          "when": "scmProvider == git",
           "group": "navigation"
         }
       ],
@@ -71,6 +86,9 @@
         },
         {
           "command": "conventionalize.generateAndCommit"
+        },
+        {
+          "command": "conventionalize.setApiKey"
         },
         {
           "command": "conventionalize.openSettings"
@@ -101,17 +119,19 @@
         "conventionalize.geminiApiKey": {
           "type": "string",
           "default": "",
-          "description": "Google Gemini API key (optional if using heuristic or vscode-lm)."
+          "description": "Legacy setting for Google Gemini API key.",
+          "markdownDeprecationMessage": "Use the `Conventionalize: Set API Key` command to store keys securely in VS Code SecretStorage."
         },
         "conventionalize.openaiApiKey": {
           "type": "string",
           "default": "",
-          "description": "OpenAI API key (optional if using heuristic or vscode-lm)."
+          "description": "Legacy setting for OpenAI API key.",
+          "markdownDeprecationMessage": "Use the `Conventionalize: Set API Key` command to store keys securely in VS Code SecretStorage."
         },
         "conventionalize.model": {
           "type": "string",
-          "default": "gemini-3.7-flash",
-          "description": "Target LLM model (e.g. gemini-3.7-flash, gemini-3.5-flash-lite, gpt-4o-mini, gpt-4o)."
+          "default": "",
+          "description": "Optional LLM model override (leave blank for provider default: gemini-3.7-flash for Gemini, gpt-4o-mini for OpenAI, or Copilot default for vscode-lm)."
         },
         "conventionalize.ticketPrefix": {
           "type": "string",
@@ -141,11 +161,9 @@
       }
     }
   },
-  "dependencies": {
-    "@conventionalize/core": "*"
-  },
   "devDependencies": {
-    "@types/vscode": "^1.84.0",
+    "@conventionalize/core": "*",
+    "@types/vscode": "^1.90.0",
     "esbuild": "^0.24.0",
     "typescript": "^5.3.3"
   }

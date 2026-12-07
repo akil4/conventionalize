@@ -2,4 +2,6 @@
 .vscode-test/**
 src/**
 tsconfig.json
+tsconfig.tsbuildinfo
 **/*.map
+*.vsix

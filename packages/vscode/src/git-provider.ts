@@ -27,27 +27,63 @@ export interface Change {
   status: number;
 }
 
-export function getGitAPI(): GitAPI | undefined {
+export async function getGitAPI(): Promise<GitAPI | undefined> {
   const gitExtension = vscode.extensions.getExtension<GitExtension>('vscode.git');
   if (!gitExtension) {
     return undefined;
   }
-  return gitExtension.exports.getAPI(1);
+
+  const exports = gitExtension.isActive ? gitExtension.exports : await gitExtension.activate();
+  return exports?.getAPI(1);
 }
 
-export function getActiveRepository(git: GitAPI, sourceControlUri?: vscode.Uri): Repository | undefined {
-  if (sourceControlUri) {
-    const repo = git.getRepository(sourceControlUri);
+function extractUri(sourceControlArg: any): vscode.Uri | undefined {
+  if (!sourceControlArg) {
+    return undefined;
+  }
+  if (typeof sourceControlArg.fsPath === 'string' && typeof sourceControlArg.scheme === 'string') {
+    return sourceControlArg as vscode.Uri;
+  }
+  return sourceControlArg.rootUri || sourceControlArg._rootUri;
+}
+
+function repoBasename(fsPath: string): string {
+  const normalized = fsPath.replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] || fsPath;
+}
+
+export async function getActiveRepository(
+  git: GitAPI,
+  sourceControlArg?: any
+): Promise<Repository | undefined> {
+  const targetUri = extractUri(sourceControlArg);
+  if (targetUri) {
+    const repo = git.getRepository(targetUri);
     if (repo) return repo;
   }
 
-  // Active text editor workspace repository
   if (vscode.window.activeTextEditor) {
     const docUri = vscode.window.activeTextEditor.document.uri;
     const repo = git.getRepository(docUri);
     if (repo) return repo;
   }
 
-  // Default to the first open repository
-  return git.repositories[0];
+  if (git.repositories.length === 1) {
+    return git.repositories[0];
+  }
+
+  if (git.repositories.length > 1) {
+    const items = git.repositories.map((repo) => ({
+      label: repoBasename(repo.rootUri.fsPath),
+      description: repo.rootUri.fsPath,
+      repo,
+    }));
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: 'Select Git repository for Conventionalize',
+    });
+    return picked?.repo;
+  }
+
+  return undefined;
 }
