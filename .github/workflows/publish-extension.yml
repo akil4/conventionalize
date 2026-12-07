@@ -6,6 +6,9 @@ on:
       - 'vscode-v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -22,12 +25,41 @@ jobs:
       - run: npm run typecheck
       - run: npm run package:vscode
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conventionalize-vscode-vsix
+          path: packages/vscode/*.vsix
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" packages/vscode/*.vsix --clobber
+          else
+            gh release create "$TAG" packages/vscode/*.vsix --title "$TAG" --generate-notes
+          fi
+
       - name: Publish to VS Code Marketplace
-        if: ${{ secrets.VSCE_PAT != '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         working-directory: packages/vscode
-        run: npx vsce publish --packagePath conventionalize-vscode-*.vsix -p "${{ secrets.VSCE_PAT }}"
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            npx vsce publish --packagePath conventionalize-vscode-*.vsix -p "$VSCE_PAT"
+          else
+            echo "VSCE_PAT not set; skipping VS Code Marketplace publish."
+          fi
 
       - name: Publish to Open VSX
-        if: ${{ secrets.OVSX_TOKEN != '' }}
+        env:
+          OVSX_TOKEN: ${{ secrets.OVSX_TOKEN }}
         working-directory: packages/vscode
-        run: npx ovsx publish conventionalize-vscode-*.vsix -p "${{ secrets.OVSX_TOKEN }}"
+        run: |
+          if [ -n "$OVSX_TOKEN" ]; then
+            npx ovsx publish conventionalize-vscode-*.vsix -p "$OVSX_TOKEN"
+          else
+            echo "OVSX_TOKEN not set; skipping Open VSX publish."
+          fi
