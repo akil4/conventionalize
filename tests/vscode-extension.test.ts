@@ -416,4 +416,54 @@ describe('VS Code Extension', () => {
       }),
     });
   });
+
+  it('refreshes Status Bar when panel switches repository via switchRepo', async () => {
+    const repoA = makeRepo({
+      rootUri: { fsPath: '/repos/a', path: '/repos/a' },
+      state: { indexChanges: [{ uri: { fsPath: '/repos/a/f.ts' }, status: 1 }], workingTreeChanges: [] },
+    });
+    const repoB = makeRepo({
+      rootUri: { fsPath: '/repos/b', path: '/repos/b' },
+      state: {
+        indexChanges: [
+          { uri: { fsPath: '/repos/b/1.ts' }, status: 1 },
+          { uri: { fsPath: '/repos/b/2.ts' }, status: 1 },
+          { uri: { fsPath: '/repos/b/3.ts' }, status: 1 },
+        ],
+        workingTreeChanges: [],
+      },
+    });
+    getExtension.mockReturnValue({
+      isActive: true,
+      exports: { getAPI: () => ({ repositories: [repoA, repoB], getRepository: () => null }) },
+    });
+
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext();
+    activate(ctx as any);
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(statusBarItem.text).toBe('$(sparkle) Conventionalize (1 staged)');
+
+    let msgHandler!: (msg: any) => Promise<void>;
+    const panelProvider = registeredViews.get('conventionalize.panel');
+    panelProvider.resolveWebviewView({
+      webview: {
+        options: {},
+        cspSource: 'https://vscode-cdn.net',
+        html: '',
+        postMessage: vi.fn().mockResolvedValue(true),
+        onDidReceiveMessage: vi.fn((cb: any) => {
+          msgHandler = cb;
+          return { dispose: vi.fn() };
+        }),
+      },
+      onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+    });
+
+    showQuickPick.mockResolvedValueOnce({ label: 'b', repo: repoB });
+    await msgHandler({ type: 'switchRepo' });
+
+    expect(statusBarItem.text).toBe('$(sparkle) Conventionalize (3 staged)');
+  });
 });

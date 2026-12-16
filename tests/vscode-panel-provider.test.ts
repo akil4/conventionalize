@@ -109,6 +109,7 @@ describe('ConventionalizeViewProvider', () => {
     });
 
     const resolveApiKey = vi.fn(async () => opts.apiKey);
+    const onDidSwitchRepo = vi.fn();
     const provider = new ConventionalizeViewProvider({
       context: { subscriptions: [], extensionUri: { fsPath: '/ext' } } as any,
       selection,
@@ -116,6 +117,7 @@ describe('ConventionalizeViewProvider', () => {
       getGitAPI: async () => gitApi,
       resolveApiKey,
       generateForRepo,
+      onDidSwitchRepo,
     });
 
     const webviewView: any = {
@@ -136,7 +138,7 @@ describe('ConventionalizeViewProvider', () => {
     };
 
     provider.resolveWebviewView(webviewView);
-    return { provider, selection, gitApi, generateForRepo, resolveApiKey, webviewView };
+    return { provider, selection, gitApi, generateForRepo, resolveApiKey, onDidSwitchRepo, webviewView };
   }
 
   function lastState() {
@@ -285,5 +287,91 @@ describe('ConventionalizeViewProvider', () => {
     await messageListener!({ type: 'switchRepo' });
     expect(lastState().repoName).toBe('a');
     expect(lastState().commit.subject).toBe('repo A manual edit');
+  });
+
+  it('invokes onDidSwitchRepo with git API when switching repositories', async () => {
+    const repoA = makeRepo('/repos/a', 1, 0);
+    const repoB = makeRepo('/repos/b', 2, 0);
+    const { gitApi, onDidSwitchRepo } = await setupProvider([repoA, repoB]);
+
+    await messageListener!({ type: 'ready' });
+    showQuickPick.mockResolvedValueOnce({ label: 'b', repo: repoB });
+    await messageListener!({ type: 'switchRepo' });
+
+    expect(onDidSwitchRepo).toHaveBeenCalledWith(gitApi);
+  });
+
+  it('handles repo.commit failures gracefully and blocks concurrent commit calls', async () => {
+    const repo = makeRepo('/repos/a', 1, 0);
+    let rejectCommit!: (err: Error) => void;
+    repo.commit = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectCommit = reject;
+        })
+    );
+    await setupProvider([repo]);
+
+    await messageListener!({ type: 'ready' });
+    const firstCommitPromise = messageListener!({ type: 'commit' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lastState().isGenerating).toBe(true);
+
+    // Second click while commit is in flight should be ignored
+    await messageListener!({ type: 'commit' });
+    expect(repo.commit).toHaveBeenCalledTimes(1);
+
+    rejectCommit(new Error('pre-commit hook failed'));
+    await firstCommitPromise;
+
+    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringMatching(/pre-commit hook failed/));
+    expect(lastState().errorMessage).toBe('pre-commit hook failed');
+    expect(lastState().isGenerating).toBe(false);
+  });
+
+  it('records manual draft edits before awaiting includeBody update so concurrent refresh or typing is not overwritten', async () => {
+    const repo = makeRepo('/repos/a', 1, 0);
+    const { provider } = await setupProvider([repo]);
+
+    let resolveConfigUpdate!: () => void;
+    configUpdate.mockImplementation(async (key: string, val: any) => {
+      configValues[key] = val;
+      if (key === 'includeBody') {
+        await new Promise<void>((resolve) => {
+          resolveConfigUpdate = resolve;
+        });
+      }
+    });
+
+    await messageListener!({ type: 'ready' });
+
+    const firstEdit = messageListener!({
+      type: 'updateDraft',
+      commitType: 'feat',
+      scope: 'auth',
+      subject: 'typed first',
+      isBreaking: false,
+      breakingMessage: '',
+      body: '',
+      includeBody: true,
+    });
+
+    // While configUpdate is still pending, an onDidChangeConfiguration refresh and a newer keystroke arrive
+    await provider.scheduleRefresh(true);
+    await messageListener!({
+      type: 'updateDraft',
+      commitType: 'feat',
+      scope: 'auth',
+      subject: 'typed faster',
+      isBreaking: false,
+      breakingMessage: '',
+      body: '',
+      includeBody: true,
+    });
+
+    resolveConfigUpdate();
+    await firstEdit;
+
+    expect(lastState().commit.subject).toBe('typed faster');
   });
 });

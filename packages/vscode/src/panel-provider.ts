@@ -38,6 +38,7 @@ export interface PanelHostDeps {
     provider: ProviderKind
   ) => Promise<{ result: CommitGenerationResult; diff: ParsedDiff }>;
   onDidCommit?: (repo: Repository) => void;
+  onDidSwitchRepo?: (git: GitAPI) => void;
 }
 
 interface RepoDraftState {
@@ -102,6 +103,7 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private drafts = new Map<string, RepoDraftState>();
+  private draftEditSeq = new Map<string, number>();
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private isGenerating = false;
   private disposables: vscode.Disposable[] = [];
@@ -118,7 +120,11 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = renderPanelHtml(webviewView.webview.cspSource, nonce);
 
     const msgSub = webviewView.webview.onDidReceiveMessage((msg: WebviewToExtensionMessage) =>
-      this.handleMessage(msg)
+      this.handleMessage(msg).catch((err) => {
+        this.deps.outputChannel.appendLine(
+          `[${new Date().toISOString()}] Panel message error: ${(err as Error).message}`
+        );
+      })
     );
     const disposeSub = webviewView.onDidDispose(() => {
       if (this.view === webviewView) {
@@ -335,6 +341,7 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
         const git = await this.deps.getGitAPI();
         if (git) {
           await pickRepository(git, this.deps.selection);
+          this.deps.onDidSwitchRepo?.(git);
           await this.refreshState();
         }
         return;
@@ -355,12 +362,6 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
         const repo = resolveRepositorySilent(git, this.deps.selection);
         if (!repo) return;
 
-        const cfg = vscode.workspace.getConfiguration('conventionalize');
-        const currentIncludeBody = cfg.get<boolean>('includeBody') ?? false;
-        if (msg.includeBody !== currentIncludeBody) {
-          await cfg.update('includeBody', msg.includeBody, vscode.ConfigurationTarget.Global);
-        }
-
         const repoRoot = repo.rootUri.fsPath;
         const stagedCount = repo.state.indexChanges?.length || 0;
         const draft = this.getOrCreateDraft(repoRoot, stagedCount);
@@ -374,9 +375,24 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
         };
         draft.hasManualEdits = true;
         draft.errorMessage = undefined;
+        const seq = (this.draftEditSeq.get(repoRoot) ?? 0) + 1;
+        this.draftEditSeq.set(repoRoot, seq);
+
+        const cfg = vscode.workspace.getConfiguration('conventionalize');
+        const currentIncludeBody = cfg.get<boolean>('includeBody') ?? false;
+        if (msg.includeBody !== currentIncludeBody) {
+          await cfg.update('includeBody', msg.includeBody, vscode.ConfigurationTarget.Global);
+        }
+
+        if (this.draftEditSeq.get(repoRoot) !== seq) {
+          return;
+        }
 
         const provider = (cfg.get<ProviderKind>('provider') || 'heuristic') as ProviderKind;
         const hasApiKey = Boolean(await this.deps.resolveApiKey(provider));
+        if (this.draftEditSeq.get(repoRoot) !== seq) {
+          return;
+        }
         await this.postState({
           repoName: repoBasename(repoRoot),
           repoRoot,
@@ -425,6 +441,9 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleGenerate(useStaged: boolean): Promise<void> {
+    if (this.isGenerating) {
+      return;
+    }
     const git = await this.deps.getGitAPI();
     const repo = resolveRepositorySilent(git, this.deps.selection);
     if (!repo) {
@@ -476,6 +495,10 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleCommit(): Promise<void> {
+    if (this.isGenerating) {
+      return;
+    }
+
     const git = await this.deps.getGitAPI();
     const repo = resolveRepositorySilent(git, this.deps.selection);
     if (!repo) {
@@ -502,11 +525,24 @@ export class ConventionalizeViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    repo.inputBox.value = formatted;
-    await repo.commit(formatted);
-    this.drafts.delete(repoRoot);
-    this.deps.onDidCommit?.(repo);
-    vscode.window.showInformationMessage(`Committed: "${formatted.split('\n')[0]}"`);
+    this.isGenerating = true;
+    draft.errorMessage = undefined;
     await this.refreshState();
+
+    try {
+      repo.inputBox.value = formatted;
+      await repo.commit(formatted);
+      this.drafts.delete(repoRoot);
+      this.deps.onDidCommit?.(repo);
+      vscode.window.showInformationMessage(`Committed: "${formatted.split('\n')[0]}"`);
+    } catch (err) {
+      const message = (err as Error).message;
+      draft.errorMessage = message;
+      this.deps.outputChannel.appendLine(`[${new Date().toISOString()}] Commit error: ${message}`);
+      vscode.window.showErrorMessage(`Conventionalize commit failed: ${message}`);
+    } finally {
+      this.isGenerating = false;
+      await this.refreshState();
+    }
   }
 }

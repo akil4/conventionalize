@@ -95,6 +95,7 @@ export function activate(context: vscode.ExtensionContext) {
     generateForRepo: (repo, useStaged, provider) =>
       generateDraftForRepo(repo, useStaged, provider, context, outputChannel),
     onDidCommit: () => refreshUI(true),
+    onDidSwitchRepo: (git) => statusBar.refresh(git),
   });
 
   const panelReg = vscode.window.registerWebviewViewProvider(
