@@ -35,7 +35,9 @@
     "ai",
     "diff"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "workspaceContains:.git"
+  ],
   "main": "./dist/extension.js",
   "scripts": {
     "vscode:prepublish": "npm run build",
@@ -104,6 +106,15 @@
         },
         {
           "command": "conventionalize.openSettings"
+        }
+      ]
+    },
+    "views": {
+      "scm": [
+        {
+          "type": "webview",
+          "id": "conventionalize.panel",
+          "name": "Conventionalize"
         }
       ]
     },

@@ -10,9 +10,18 @@ import {
   CommitGenerationResult,
   ParsedDiff,
 } from '@conventionalize/core/pure';
-import { getGitAPI, getActiveRepository } from './git-provider.js';
-
-type ProviderKind = 'heuristic' | 'vscode-lm' | 'gemini' | 'openai';
+import {
+  GitAPI,
+  Repository,
+  RepoSelectionState,
+  createRepoSelectionState,
+  getGitAPI,
+  getActiveRepository,
+  syncSelectionFromEditor,
+} from './git-provider.js';
+import { createStatusBarController } from './status-bar.js';
+import { ProviderKind } from './panel-html.js';
+import { ConventionalizeViewProvider } from './panel-provider.js';
 
 const SECRET_KEYS = {
   gemini: 'conventionalize.geminiApiKey',
@@ -21,36 +30,162 @@ const SECRET_KEYS = {
 
 export function activate(context: vscode.ExtensionContext) {
   const outputChannel = vscode.window.createOutputChannel('Conventionalize');
+  const selection = createRepoSelectionState();
+  const statusBar = createStatusBarController(selection);
+
+  let activeGitApi: GitAPI | undefined;
+  const repoSubscriptions = new Map<string, vscode.Disposable>();
+
+  const refreshUI = (immediate = false) => {
+    statusBar.refresh(activeGitApi);
+    panelProvider.scheduleRefresh(immediate);
+  };
+
+  const trackRepo = (repo: Repository) => {
+    const key = repo.rootUri.fsPath;
+    if (repoSubscriptions.has(key) || !repo.state.onDidChange) {
+      return;
+    }
+    const sub = repo.state.onDidChange(() => refreshUI(false));
+    repoSubscriptions.set(key, sub);
+  };
+
+  const ensureGitInitialized = async (): Promise<GitAPI | undefined> => {
+    const git = await getGitAPI();
+    if (!git) return undefined;
+    activeGitApi = git;
+
+    for (const repo of git.repositories) {
+      trackRepo(repo);
+    }
+
+    if (git.onDidOpenRepository && !repoSubscriptions.has('__git_open__')) {
+      repoSubscriptions.set(
+        '__git_open__',
+        git.onDidOpenRepository((repo) => {
+          trackRepo(repo);
+          refreshUI(false);
+        })
+      );
+    }
+    if (git.onDidCloseRepository && !repoSubscriptions.has('__git_close__')) {
+      repoSubscriptions.set(
+        '__git_close__',
+        git.onDidCloseRepository((repo) => {
+          const key = repo.rootUri.fsPath;
+          repoSubscriptions.get(key)?.dispose();
+          repoSubscriptions.delete(key);
+          if (selection.selectedRepoRoot === key) {
+            selection.selectedRepoRoot = undefined;
+          }
+          refreshUI(false);
+        })
+      );
+    }
+    return git;
+  };
+
+  const panelProvider = new ConventionalizeViewProvider({
+    context,
+    selection,
+    outputChannel,
+    getGitAPI: ensureGitInitialized,
+    resolveApiKey: (provider) =>
+      resolveApiKey(provider, context, vscode.workspace.getConfiguration('conventionalize')),
+    generateForRepo: (repo, useStaged, provider) =>
+      generateDraftForRepo(repo, useStaged, provider, context, outputChannel),
+    onDidCommit: () => refreshUI(true),
+  });
+
+  const panelReg = vscode.window.registerWebviewViewProvider(
+    ConventionalizeViewProvider.viewType,
+    panelProvider,
+    { webviewOptions: { retainContextWhenHidden: false } }
+  );
 
   const generateCmd = vscode.commands.registerCommand(
     'conventionalize.generate',
     async (sourceControlArg?: any) => {
-      await handleGenerateCommit(sourceControlArg, false, context, outputChannel);
+      await handleGenerateCommit(
+        sourceControlArg,
+        false,
+        context,
+        outputChannel,
+        selection,
+        ensureGitInitialized,
+        panelProvider,
+        () => refreshUI(true)
+      );
     }
   );
 
   const generateAndCommitCmd = vscode.commands.registerCommand(
     'conventionalize.generateAndCommit',
     async (sourceControlArg?: any) => {
-      await handleGenerateCommit(sourceControlArg, true, context, outputChannel);
+      await handleGenerateCommit(
+        sourceControlArg,
+        true,
+        context,
+        outputChannel,
+        selection,
+        ensureGitInitialized,
+        panelProvider,
+        () => refreshUI(true)
+      );
     }
   );
 
   const setApiKeyCmd = vscode.commands.registerCommand('conventionalize.setApiKey', async () => {
     await handleSetApiKey(context.secrets);
+    refreshUI(true);
   });
 
   const openSettingsCmd = vscode.commands.registerCommand('conventionalize.openSettings', () => {
     vscode.commands.executeCommand('workbench.action.openSettings', 'conventionalize');
   });
 
+  const editorSub = vscode.window.onDidChangeActiveTextEditor((editor) => {
+    if (activeGitApi && editor?.document?.uri) {
+      syncSelectionFromEditor(activeGitApi, selection, editor.document.uri);
+      refreshUI(false);
+    }
+  });
+
+  const configSub = vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('conventionalize')) {
+      refreshUI(true);
+    }
+  });
+
+  const repoSubCleanup: vscode.Disposable = {
+    dispose: () => {
+      for (const sub of repoSubscriptions.values()) {
+        sub.dispose();
+      }
+      repoSubscriptions.clear();
+    },
+  };
+
   context.subscriptions.push(
     outputChannel,
+    statusBar,
+    panelProvider,
+    panelReg,
     generateCmd,
     generateAndCommitCmd,
     setApiKeyCmd,
-    openSettingsCmd
+    openSettingsCmd,
+    editorSub,
+    configSub,
+    repoSubCleanup
   );
+
+  void ensureGitInitialized().then((git) => {
+    if (git) {
+      syncSelectionFromEditor(git, selection);
+      statusBar.refresh(git);
+    }
+  });
 }
 
 export function deactivate() {}
@@ -124,19 +259,78 @@ async function resolveApiKey(
   return vsConfig.get<string>(legacyConfigKey)?.trim() || undefined;
 }
 
+export async function generateDraftForRepo(
+  repo: Repository,
+  useStaged: boolean,
+  provider: ProviderKind,
+  context: vscode.ExtensionContext,
+  outputChannel: vscode.OutputChannel,
+  progress?: vscode.Progress<{ message?: string }>,
+  token?: vscode.CancellationToken,
+  signal?: AbortSignal
+): Promise<{ result: CommitGenerationResult; diff: ParsedDiff }> {
+  const vsConfig = vscode.workspace.getConfiguration('conventionalize');
+  const apiKey = await resolveApiKey(provider, context, vsConfig);
+  const model = vsConfig.get<string>('model');
+  const ticketPrefix = vsConfig.get<string>('ticketPrefix');
+  const defaultScope = vsConfig.get<string>('defaultScope');
+  const includeBody = vsConfig.get<boolean>('includeBody') ?? false;
+  const maxDiffChars = vsConfig.get<number>('maxDiffChars') ?? 6000;
+
+  progress?.report({ message: 'Reading diff patch...' });
+  const rawDiff = await repo.diff(useStaged);
+  const parsedDiff = parseGitDiff(rawDiff);
+
+  if (parsedDiff.files.length === 0) {
+    const hint = useStaged
+      ? 'Empty diff returned from git.'
+      : 'No tracked diff found (untracked files must be staged first).';
+    throw new Error(hint);
+  }
+
+  const result = await generateWithProvider(
+    provider,
+    parsedDiff,
+    {
+      provider,
+      apiKey,
+      model,
+      ticketPrefix,
+      defaultScope,
+      includeBody,
+      maxDiffChars,
+      maxSummaryLength: 72,
+      autoCopy: false,
+    },
+    progress,
+    token,
+    signal
+  );
+
+  if (result.usedFallback && result.fallbackReason) {
+    outputChannel.appendLine(`  fallbackReason: ${result.fallbackReason}`);
+  }
+
+  return { result, diff: parsedDiff };
+}
+
 async function handleGenerateCommit(
   sourceControlArg: any,
   shouldCommitImmediately: boolean,
   context: vscode.ExtensionContext,
-  outputChannel: vscode.OutputChannel
+  outputChannel: vscode.OutputChannel,
+  selection: RepoSelectionState,
+  ensureGit: () => Promise<GitAPI | undefined>,
+  panelProvider: ConventionalizeViewProvider,
+  onRefresh: () => void
 ) {
-  const git = await getGitAPI();
+  const git = await ensureGit();
   if (!git) {
     vscode.window.showErrorMessage('VS Code Git extension is not active or available.');
     return;
   }
 
-  const repo = await getActiveRepository(git, sourceControlArg);
+  const repo = await getActiveRepository(git, sourceControlArg, selection);
   if (!repo) {
     vscode.window.showWarningMessage('No active Git repository detected in the current workspace.');
     return;
@@ -144,13 +338,8 @@ async function handleGenerateCommit(
 
   const vsConfig = vscode.workspace.getConfiguration('conventionalize');
   const provider = (vsConfig.get<ProviderKind>('provider') || 'heuristic') as ProviderKind;
-  const apiKey = await resolveApiKey(provider, context, vsConfig);
-  const model = vsConfig.get<string>('model');
-  const ticketPrefix = vsConfig.get<string>('ticketPrefix');
-  const defaultScope = vsConfig.get<string>('defaultScope');
   const includeBody = vsConfig.get<boolean>('includeBody') ?? false;
   const autoCommitConfig = vsConfig.get<boolean>('autoCommit') ?? false;
-  const maxDiffChars = vsConfig.get<number>('maxDiffChars') ?? 6000;
   const willCommit = shouldCommitImmediately || autoCommitConfig;
 
   const stagedChanges = repo.state.indexChanges;
@@ -192,33 +381,12 @@ async function handleGenerateCommit(
       const cancelSub = token.onCancellationRequested(() => abortController.abort());
 
       try {
-        progress.report({ message: 'Reading diff patch...' });
-        const rawDiff = await repo.diff(useStaged);
-        if (token.isCancellationRequested) return;
-
-        const parsedDiff = parseGitDiff(rawDiff);
-        if (parsedDiff.files.length === 0) {
-          const hint = useStaged
-            ? 'Empty diff returned from git.'
-            : 'No tracked diff found (untracked files must be staged first).';
-          vscode.window.showWarningMessage(hint);
-          return;
-        }
-
-        const result = await generateWithProvider(
+        const { result, diff } = await generateDraftForRepo(
+          repo,
+          useStaged,
           provider,
-          parsedDiff,
-          {
-            provider,
-            apiKey,
-            model,
-            ticketPrefix,
-            defaultScope,
-            includeBody,
-            maxDiffChars,
-            maxSummaryLength: 72,
-            autoCopy: false,
-          },
+          context,
+          outputChannel,
           progress,
           token,
           abortController.signal
@@ -228,19 +396,11 @@ async function handleGenerateCommit(
 
         const formattedMessage = formatFullCommitMessage(result.commit, includeBody);
         repo.inputBox.value = formattedMessage;
-        if (!willCommit) {
-          try {
-            await vscode.commands.executeCommand('workbench.view.scm');
-          } catch {
-            // Ignore if SCM view command is unavailable
-          }
-        }
 
         outputChannel.appendLine(
           `[${new Date().toISOString()}] provider=${result.providerUsed} fallback=${result.usedFallback} message="${formattedMessage.split('\n')[0]}"`
         );
         if (result.usedFallback && result.fallbackReason) {
-          outputChannel.appendLine(`  fallbackReason: ${result.fallbackReason}`);
           notifyFallback(result.fallbackReason);
         }
 
@@ -248,8 +408,18 @@ async function handleGenerateCommit(
           progress.report({ message: 'Committing staged changes...' });
           await repo.commit(formattedMessage);
           vscode.window.showInformationMessage(`Committed: "${formattedMessage.split('\n')[0]}"`);
-        } else if (!result.usedFallback) {
-          vscode.window.showInformationMessage(`Suggested: "${formattedMessage.split('\n')[0]}"`);
+          onRefresh();
+        } else {
+          panelProvider.syncGeneratedDraft(repo.rootUri.fsPath, diff, result, useStaged);
+          onRefresh();
+          try {
+            await vscode.commands.executeCommand('workbench.view.scm');
+          } catch {
+            // Ignore if SCM view command is unavailable
+          }
+          if (!result.usedFallback) {
+            vscode.window.showInformationMessage(`Suggested: "${formattedMessage.split('\n')[0]}"`);
+          }
         }
       } catch (err) {
         if ((err as Error).name === 'AbortError' || token.isCancellationRequested) {
@@ -258,7 +428,11 @@ async function handleGenerateCommit(
         }
         const message = (err as Error).message;
         outputChannel.appendLine(`[${new Date().toISOString()}] Error: ${message}`);
-        vscode.window.showErrorMessage(`Conventionalize error: ${message}`);
+        if (/Empty diff|No tracked diff/.test(message)) {
+          vscode.window.showWarningMessage(message);
+        } else {
+          vscode.window.showErrorMessage(`Conventionalize error: ${message}`);
+        }
       } finally {
         cancelSub.dispose();
       }
@@ -291,12 +465,12 @@ async function generateWithProvider(
   provider: ProviderKind,
   parsedDiff: ParsedDiff,
   coreConfig: ConfigOptions,
-  progress: vscode.Progress<{ message?: string }>,
-  token: vscode.CancellationToken,
-  signal: AbortSignal
+  progress?: vscode.Progress<{ message?: string }>,
+  token?: vscode.CancellationToken,
+  signal?: AbortSignal
 ): Promise<CommitGenerationResult> {
   if (provider === 'vscode-lm') {
-    progress.report({ message: 'Querying VS Code Language Model...' });
+    progress?.report({ message: 'Querying VS Code Language Model...' });
     return generateWithVSCodeLM(
       parsedDiff,
       coreConfig.ticketPrefix,
@@ -307,7 +481,7 @@ async function generateWithProvider(
     );
   }
 
-  progress.report({ message: `Generating message (${provider})...` });
+  progress?.report({ message: `Generating message (${provider})...` });
   return generateCommitResult(parsedDiff, coreConfig, signal);
 }
 

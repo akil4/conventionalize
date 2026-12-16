@@ -18,6 +18,21 @@ const getExtension = vi.fn();
 const getConfiguration = vi.fn();
 const selectChatModels = vi.fn();
 const executeCommand = vi.fn();
+const statusBarItem = {
+  text: '',
+  tooltip: '',
+  command: '',
+  show: vi.fn(),
+  dispose: vi.fn(),
+};
+const createStatusBarItem = vi.fn(() => statusBarItem);
+const registeredViews = new Map<string, any>();
+const registerWebviewViewProvider = vi.fn((id: string, provider: any, _opts?: any) => {
+  registeredViews.set(id, provider);
+  return { dispose: vi.fn() };
+});
+const onDidChangeActiveTextEditor = vi.fn(() => ({ dispose: vi.fn() }));
+const onDidChangeConfiguration = vi.fn(() => ({ dispose: vi.fn() }));
 
 let activeTextEditor: any = undefined;
 
@@ -50,6 +65,9 @@ vi.mock('vscode', () => ({
     showQuickPick,
     showInputBox,
     createOutputChannel,
+    createStatusBarItem,
+    registerWebviewViewProvider,
+    onDidChangeActiveTextEditor,
     withProgress: vi.fn(async (_opts: any, task: any) => {
       const progress = { report: vi.fn() };
       const token = {
@@ -61,6 +79,7 @@ vi.mock('vscode', () => ({
   },
   workspace: {
     getConfiguration,
+    onDidChangeConfiguration,
   },
   extensions: {
     getExtension,
@@ -74,6 +93,15 @@ vi.mock('vscode', () => ({
   ProgressLocation: {
     Notification: 15,
     SourceControl: 1,
+  },
+  StatusBarAlignment: {
+    Left: 1,
+    Right: 2,
+  },
+  ConfigurationTarget: {
+    Global: 1,
+    Workspace: 2,
+    WorkspaceFolder: 3,
   },
   CancellationTokenSource: MockCancellationTokenSource,
   Uri: {
@@ -125,6 +153,7 @@ function setupConfig(values: Record<string, any> = {}) {
 describe('VS Code Extension', () => {
   beforeEach(() => {
     commandsMap.clear();
+    registeredViews.clear();
     vi.clearAllMocks();
     activeTextEditor = undefined;
     setupConfig({ provider: 'heuristic' });
@@ -321,5 +350,70 @@ describe('VS Code Extension', () => {
         }),
       ])
     );
+  });
+
+  it('registers conventionalize.panel webview view and status bar item on activate', async () => {
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext();
+    activate(ctx as any);
+
+    expect(registerWebviewViewProvider).toHaveBeenCalledWith(
+      'conventionalize.panel',
+      expect.any(Object),
+      expect.any(Object)
+    );
+    expect(createStatusBarItem).toHaveBeenCalledWith(1, 100);
+  });
+
+  it('declares workspaceContains:.git activation and contributes.views.scm webview in package.json', () => {
+    const pkgPath = path.resolve(process.cwd(), 'packages/vscode/package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+
+    expect(pkg.activationEvents).toContain('workspaceContains:.git');
+    expect(pkg.contributes?.views?.scm).toEqual([
+      {
+        type: 'webview',
+        id: 'conventionalize.panel',
+        name: 'Conventionalize',
+      },
+    ]);
+  });
+
+  it('syncs generated draft to the panel webview when conventionalize.generate runs', async () => {
+    const repo = makeRepo();
+    getExtension.mockReturnValue({
+      isActive: true,
+      exports: { getAPI: () => ({ repositories: [repo], getRepository: () => repo }) },
+    });
+
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext();
+    activate(ctx as any);
+
+    const panelProvider = registeredViews.get('conventionalize.panel');
+    expect(panelProvider).toBeDefined();
+
+    const postMessage = vi.fn().mockResolvedValue(true);
+    panelProvider.resolveWebviewView({
+      webview: {
+        options: {},
+        cspSource: 'https://vscode-cdn.net',
+        html: '',
+        postMessage,
+        onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
+      },
+      onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+    });
+
+    await commandsMap.get('conventionalize.generate')!();
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'state',
+      state: expect.objectContaining({
+        commit: expect.objectContaining({
+          subject: expect.stringContaining('login'),
+        }),
+      }),
+    });
   });
 });

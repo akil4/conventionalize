@@ -7,8 +7,8 @@ Generates Conventional Commit headers (`feat(core): subject`) directly from your
 ## How it works
 
 1. Open **Source Control** (`Ctrl+Shift+G`) and stage your changes (`+` or `git add`).
-2. Click the **Sparkle (`✨`)** button in the Source Control header (or next to **Staged Changes**), or press `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS).
-3. The commit message appears in the Source Control **Message** box. Review it, edit if you want, and press `Ctrl+Enter` (or click **Commit**).
+2. Use the collapsible **Conventionalize** panel at the bottom of Source Control to switch engines (`Heuristic`, `Copilot`, `Gemini`, `OpenAI`), edit `type`/`scope`/`subject`/`body`, and preview the commit — or click the **Sparkle (`✨`)** icon / Status Bar button / `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS) for one-step generation.
+3. Click **Fill Commit Box** or **Commit** (or press `Ctrl+Enter` inside the Source Control **Message** box).
 
 ---
 
