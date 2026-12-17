@@ -92,11 +92,26 @@ export function parseGitDiff(rawDiff: string): ParsedDiff {
 
     let additions = 0;
     let deletions = 0;
+    const hasHunks = lines.some((l) => l.startsWith('@@ '));
+    let inHunk = false;
 
     for (const line of lines) {
-      if (line.startsWith('+') && !line.startsWith('+++')) {
+      if (hasHunks) {
+        if (line.startsWith('@@ ')) {
+          inHunk = true;
+          continue;
+        }
+        if (!inHunk) {
+          continue;
+        }
+        if (line.startsWith('+')) {
+          additions++;
+        } else if (line.startsWith('-')) {
+          deletions++;
+        }
+      } else if (line.startsWith('+') && !line.startsWith('+++ ') && line !== '+++') {
         additions++;
-      } else if (line.startsWith('-') && !line.startsWith('---')) {
+      } else if (line.startsWith('-') && !line.startsWith('--- ') && line !== '---') {
         deletions++;
       }
     }

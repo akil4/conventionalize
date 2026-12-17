@@ -57,7 +57,10 @@ export async function generateCommitResult(
   }
 
   const makeHeuristic = (usedFallback: boolean, fallbackReason?: string): CommitGenerationResult => ({
-    commit: applyDefaultScope(classifyDiff(diff, config.ticketPrefix), config.defaultScope),
+    commit: applyDefaultScope(
+      classifyDiff(diff, config.ticketPrefix, config.maxSummaryLength),
+      config.defaultScope
+    ),
     providerUsed: 'heuristic',
     usedFallback,
     fallbackReason,

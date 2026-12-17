@@ -106,4 +106,20 @@ rename to src/new name.ts
     expect(result.files[0].filename).toBe('src/new name.ts');
     expect(result.files[0].status).toBe('renamed');
   });
+
+  it('counts hunk lines starting with +++ or --- without mistaking them for diff headers', () => {
+    const rawDiff = `diff --git a/README.md b/README.md
+index 1234567..89abcde 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+----
++---
++++counter;
+`;
+    const result = parseGitDiff(rawDiff);
+    expect(result.changedFilesCount).toBe(1);
+    expect(result.files[0].additions).toBe(2);
+    expect(result.files[0].deletions).toBe(1);
+  });
 });
