@@ -9,7 +9,7 @@ const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.gcairc');
 export function getDefaultConfig(): ConfigOptions {
   return {
     provider: 'heuristic',
-    model: 'gemini-3.7-flash',
+    model: '',
     maxSummaryLength: DEFAULT_MAX_SUMMARY_LENGTH,
     maxDiffChars: DEFAULT_MAX_DIFF_CHARS,
     autoCopy: false,

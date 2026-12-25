@@ -229,7 +229,7 @@ describe('VS Code Extension', () => {
     );
   });
 
-  it('applies defaultScope in vscode-lm mode and formats body before BREAKING CHANGE footer', async () => {
+  it('applies defaultScope in claude mode with SecretStorage key and formats body before BREAKING CHANGE footer', async () => {
     const repo = makeRepo({
       diff: vi.fn().mockResolvedValue(
         'diff --git a/index.ts b/index.ts\n' +
@@ -243,22 +243,22 @@ describe('VS Code Extension', () => {
       exports: { getAPI: () => ({ repositories: [repo], getRepository: () => repo }) },
     });
     setupConfig({
-      provider: 'vscode-lm',
+      provider: 'claude',
       defaultScope: 'api',
       includeBody: true,
     });
-    selectChatModels.mockResolvedValue([
-      {
-        sendRequest: vi.fn().mockResolvedValue({
-          text: (async function* () {
-            yield 'feat!: switch to v2 route';
-          })(),
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          content: [{ type: 'text', text: 'feat!: switch to v2 route' }],
         }),
-      },
-    ]);
+      })
+    );
 
     const { activate } = await import('../packages/vscode/src/extension.js');
-    const ctx = makeContext();
+    const ctx = makeContext({ 'conventionalize.claudeApiKey': 'sk-ant-secret' });
     activate(ctx as any);
 
     await commandsMap.get('conventionalize.generate')!();
@@ -268,6 +268,7 @@ describe('VS Code Extension', () => {
     const breakingIdx = repo.inputBox.value.indexOf('BREAKING CHANGE:');
     expect(bodyIdx).toBeGreaterThan(-1);
     expect(breakingIdx).toBeGreaterThan(bodyIdx);
+    vi.unstubAllGlobals();
   });
 
   it('refuses to run generateAndCommit when nothing is staged', async () => {
@@ -292,24 +293,36 @@ describe('VS Code Extension', () => {
     expect(showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/staged/i));
   });
 
-  it('notifies user and logs to OutputChannel when vscode-lm has no models available', async () => {
+  it('logs fallbackReason and surfaces warning when Anthropic API returns an error', async () => {
     const repo = makeRepo();
     getExtension.mockReturnValue({
       isActive: true,
       exports: { getAPI: () => ({ repositories: [repo], getRepository: () => repo }) },
     });
-    setupConfig({ provider: 'vscode-lm' });
-    selectChatModels.mockResolvedValue([]);
+    setupConfig({ provider: 'claude' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: '',
+        text: async () => JSON.stringify({ error: { message: 'invalid x-api-key' } }),
+      })
+    );
 
     const { activate } = await import('../packages/vscode/src/extension.js');
-    const ctx = makeContext();
+    const ctx = makeContext({ 'conventionalize.claudeApiKey': 'sk-ant-bad' });
     activate(ctx as any);
 
     await commandsMap.get('conventionalize.generate')!();
 
     expect(repo.inputBox.value).toBe('feat(auth): implement login functionality');
-    expect(showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No VS Code language models/i));
-    expect(appendLine).toHaveBeenCalledWith(expect.stringMatching(/fallbackReason:/));
+    expect(showWarningMessage).toHaveBeenCalledWith(
+      expect.stringMatching(/invalid x-api-key/i),
+      'Set API Key'
+    );
+    expect(appendLine).toHaveBeenCalledWith(expect.stringMatching(/fallbackReason:.*invalid x-api-key/));
+    vi.unstubAllGlobals();
   });
 
   it('reveals the Source Control view after populating the commit message box', async () => {
@@ -465,5 +478,89 @@ describe('VS Code Extension', () => {
     await msgHandler({ type: 'switchRepo' });
 
     expect(statusBarItem.text).toBe('$(sparkle) Conventionalize (3 staged)');
+  });
+
+  it('prompts directly for Gemini key when setApiKey receives gemini provider and strips quotes/Bearer', async () => {
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext();
+    activate(ctx as any);
+
+    const setKeyCmd = commandsMap.get('conventionalize.setApiKey');
+    showInputBox.mockResolvedValue('  "Bearer AIza-clean-token"  ');
+
+    await setKeyCmd!('gemini');
+
+    expect(showQuickPick).not.toHaveBeenCalled();
+    expect(ctx.secrets.store).toHaveBeenCalledWith('conventionalize.geminiApiKey', 'AIza-clean-token');
+  });
+
+  it('syncs updated Settings API keys into SecretStorage and pulls live Gemini models into panel state', async () => {
+    const repo = makeRepo();
+    getExtension.mockReturnValue({
+      isActive: true,
+      exports: { getAPI: () => ({ repositories: [repo], getRepository: () => repo }) },
+    });
+    const configObj: Record<string, any> = { provider: 'gemini', geminiApiKey: '' };
+    setupConfig(configObj);
+    let configChangeHandler!: (e: any) => Promise<void>;
+    onDidChangeConfiguration.mockImplementation((cb: any) => {
+      configChangeHandler = cb;
+      return { dispose: vi.fn() };
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          models: [
+            { name: 'models/gemini-4-carbon', supportedGenerationMethods: ['generateContent'] },
+          ],
+        }),
+      })
+    );
+
+    const { activate } = await import('../packages/vscode/src/extension.js');
+    const ctx = makeContext({ 'conventionalize.geminiApiKey': 'old-bad-key' });
+    activate(ctx as any);
+
+    configObj.geminiApiKey = 'AIza-fresh-from-settings';
+    await configChangeHandler({
+      affectsConfiguration: (s: string) =>
+        s === 'conventionalize' || s === 'conventionalize.geminiApiKey',
+    });
+    expect(ctx.secrets.store).toHaveBeenCalledWith('conventionalize.geminiApiKey', 'AIza-fresh-from-settings');
+
+    const postMessage = vi.fn().mockResolvedValue(true);
+    let msgHandler!: (msg: any) => Promise<void>;
+    registeredViews.get('conventionalize.panel').resolveWebviewView({
+      webview: {
+        options: {},
+        cspSource: 'https://vscode-cdn.net',
+        html: '',
+        postMessage,
+        onDidReceiveMessage: vi.fn((cb: any) => {
+          msgHandler = cb;
+          return { dispose: vi.fn() };
+        }),
+      },
+      onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+    });
+
+    await msgHandler({ type: 'ready' });
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'state',
+      state: expect.objectContaining({
+        provider: 'gemini',
+        modelsSource: 'live',
+        availableModels: [
+          expect.objectContaining({
+            id: 'gemini-4-carbon',
+          }),
+        ],
+      }),
+    });
+    vi.unstubAllGlobals();
   });
 });

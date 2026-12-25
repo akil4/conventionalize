@@ -37,9 +37,12 @@ export interface CommitMessage {
   formatted: string;
 }
 
+export type AIProviderName = 'heuristic' | 'claude' | 'openai' | 'gemini';
+
 export interface ConfigOptions {
   apiKey?: string;
-  provider: 'heuristic' | 'openai' | 'gemini' | 'ollama' | 'vscode-lm';
+  apiKeys?: Partial<Record<'claude' | 'openai' | 'gemini', string>>;
+  provider: AIProviderName;
   model?: string;
   defaultScope?: string;
   ticketPrefix?: string;
@@ -49,6 +52,18 @@ export interface ConfigOptions {
   includeBody?: boolean;
   debug?: boolean;
   customTypeRules?: Record<string, string[]>;
+}
+
+export interface AvailableModelInfo {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface ProviderModelsResult {
+  models: AvailableModelInfo[];
+  source: 'live' | 'fallback';
+  error?: string;
 }
 
 export interface CommitGenerationResult {

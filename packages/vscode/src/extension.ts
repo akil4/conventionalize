@@ -1,14 +1,13 @@
 import * as vscode from 'vscode';
 import {
   parseGitDiff,
-  classifyDiff,
-  applyDefaultScope,
   generateCommitResult,
-  parseRawLLMResponse,
   formatFullCommitMessage,
+  listProviderModels,
   ConfigOptions,
   CommitGenerationResult,
   ParsedDiff,
+  ProviderModelsResult,
 } from '@conventionalize/core/pure';
 import {
   GitAPI,
@@ -24,9 +23,18 @@ import { ProviderKind } from './panel-html.js';
 import { ConventionalizeViewProvider } from './panel-provider.js';
 
 const SECRET_KEYS = {
-  gemini: 'conventionalize.geminiApiKey',
+  claude: 'conventionalize.claudeApiKey',
   openai: 'conventionalize.openaiApiKey',
+  gemini: 'conventionalize.geminiApiKey',
 } as const;
+
+function normalizeProvider(raw?: string): ProviderKind {
+  const lower = (raw || '').trim().toLowerCase();
+  if (lower === 'claude' || lower === 'anthropic') return 'claude';
+  if (lower === 'openai' || lower === 'chatgpt') return 'openai';
+  if (lower === 'gemini' || lower === 'google') return 'gemini';
+  return 'heuristic';
+}
 
 export function activate(context: vscode.ExtensionContext) {
   const outputChannel = vscode.window.createOutputChannel('Conventionalize');
@@ -35,6 +43,33 @@ export function activate(context: vscode.ExtensionContext) {
 
   let activeGitApi: GitAPI | undefined;
   const repoSubscriptions = new Map<string, vscode.Disposable>();
+  const modelsCache = new Map<string, { result: ProviderModelsResult; fetchedAt: number }>();
+  const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  const listModelsForProvider = async (
+    provider: ProviderKind,
+    forceRefresh = false
+  ): Promise<ProviderModelsResult> => {
+    if (provider === 'heuristic') {
+      return { models: [], source: 'fallback' };
+    }
+    const vsConfig = vscode.workspace.getConfiguration('conventionalize');
+    const apiKey = await resolveApiKey(provider, context, vsConfig);
+    const cacheKey = `${provider}:${apiKey || ''}`;
+    const cached = modelsCache.get(cacheKey);
+    if (!forceRefresh && cached && Date.now() - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
+      return cached.result;
+    }
+
+    const result = await listProviderModels(provider, apiKey);
+
+    if (!result.error) {
+      modelsCache.set(cacheKey, { result, fetchedAt: Date.now() });
+    } else {
+      modelsCache.delete(cacheKey);
+    }
+    return result;
+  };
 
   const refreshUI = (immediate = false) => {
     statusBar.refresh(activeGitApi);
@@ -92,6 +127,7 @@ export function activate(context: vscode.ExtensionContext) {
     getGitAPI: ensureGitInitialized,
     resolveApiKey: (provider) =>
       resolveApiKey(provider, context, vscode.workspace.getConfiguration('conventionalize')),
+    listModels: listModelsForProvider,
     generateForRepo: (repo, useStaged, provider) =>
       generateDraftForRepo(repo, useStaged, provider, context, outputChannel),
     onDidCommit: () => refreshUI(true),
@@ -136,10 +172,14 @@ export function activate(context: vscode.ExtensionContext) {
     }
   );
 
-  const setApiKeyCmd = vscode.commands.registerCommand('conventionalize.setApiKey', async () => {
-    await handleSetApiKey(context.secrets);
-    refreshUI(true);
-  });
+  const setApiKeyCmd = vscode.commands.registerCommand(
+    'conventionalize.setApiKey',
+    async (providerArg?: ProviderKind) => {
+      await handleSetApiKey(context.secrets, providerArg);
+      modelsCache.clear();
+      refreshUI(true);
+    }
+  );
 
   const openSettingsCmd = vscode.commands.registerCommand('conventionalize.openSettings', () => {
     vscode.commands.executeCommand('workbench.action.openSettings', 'conventionalize');
@@ -152,10 +192,30 @@ export function activate(context: vscode.ExtensionContext) {
     }
   });
 
-  const configSub = vscode.workspace.onDidChangeConfiguration((e) => {
-    if (e.affectsConfiguration('conventionalize')) {
-      refreshUI(true);
+  const configSub = vscode.workspace.onDidChangeConfiguration(async (e) => {
+    if (!e.affectsConfiguration('conventionalize')) {
+      return;
     }
+    const cfg = vscode.workspace.getConfiguration('conventionalize');
+    const syncSettingKey = async (settingKey: string, secretKey: string) => {
+      if (!e.affectsConfiguration(`conventionalize.${settingKey}`)) {
+        return;
+      }
+      const val = normalizeSecretToken(cfg.get<string>(settingKey));
+      if (val) {
+        await context.secrets?.store(secretKey, val);
+      } else {
+        await context.secrets?.delete(secretKey);
+      }
+      modelsCache.clear();
+    };
+    await syncSettingKey('claudeApiKey', SECRET_KEYS.claude);
+    await syncSettingKey('openaiApiKey', SECRET_KEYS.openai);
+    await syncSettingKey('geminiApiKey', SECRET_KEYS.gemini);
+    if (e.affectsConfiguration('conventionalize.provider')) {
+      modelsCache.clear();
+    }
+    refreshUI(true);
   });
 
   const repoSubCleanup: vscode.Disposable = {
@@ -191,33 +251,74 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {}
 
-async function handleSetApiKey(secrets: vscode.SecretStorage): Promise<void> {
-  const choice = await vscode.window.showQuickPick(
-    [
-      {
-        label: 'Google Gemini',
-        description: 'Save Gemini API key in VS Code SecretStorage',
-        keyName: SECRET_KEYS.gemini,
-      },
-      {
-        label: 'OpenAI',
-        description: 'Save OpenAI API key in VS Code SecretStorage',
-        keyName: SECRET_KEYS.openai,
-      },
-      {
-        label: 'Clear Saved Keys',
-        description: 'Remove saved Gemini and OpenAI API keys from SecretStorage',
-        keyName: '__clear__',
-      },
-    ],
-    { placeHolder: 'Select provider to configure API key' }
-  );
+function normalizeSecretToken(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^bearer\s+/i, '')
+    .trim();
+  return cleaned || undefined;
+}
+
+async function handleSetApiKey(
+  secrets: vscode.SecretStorage,
+  providerArg?: ProviderKind
+): Promise<void> {
+  let choice: { label: string; description: string; keyName: string } | undefined;
+
+  if (providerArg === 'claude') {
+    choice = {
+      label: 'Claude',
+      description: 'Save Claude (Anthropic) API key in VS Code SecretStorage',
+      keyName: SECRET_KEYS.claude,
+    };
+  } else if (providerArg === 'openai') {
+    choice = {
+      label: 'ChatGPT',
+      description: 'Save ChatGPT (OpenAI) API key in VS Code SecretStorage',
+      keyName: SECRET_KEYS.openai,
+    };
+  } else if (providerArg === 'gemini') {
+    choice = {
+      label: 'Gemini',
+      description: 'Save Gemini (Google AI) API key in VS Code SecretStorage',
+      keyName: SECRET_KEYS.gemini,
+    };
+  } else {
+    choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: 'Claude',
+          description: 'Save Claude (Anthropic) API key in VS Code SecretStorage',
+          keyName: SECRET_KEYS.claude,
+        },
+        {
+          label: 'ChatGPT',
+          description: 'Save ChatGPT (OpenAI) API key in VS Code SecretStorage',
+          keyName: SECRET_KEYS.openai,
+        },
+        {
+          label: 'Gemini',
+          description: 'Save Gemini (Google AI) API key in VS Code SecretStorage',
+          keyName: SECRET_KEYS.gemini,
+        },
+        {
+          label: 'Clear Saved Keys',
+          description: 'Remove saved Claude, ChatGPT, and Gemini API keys from SecretStorage',
+          keyName: '__clear__',
+        },
+      ],
+      { placeHolder: 'Select provider to configure API key' }
+    );
+  }
 
   if (!choice) return;
 
   if (choice.keyName === '__clear__') {
-    await secrets.delete(SECRET_KEYS.gemini);
+    await secrets.delete(SECRET_KEYS.claude);
     await secrets.delete(SECRET_KEYS.openai);
+    await secrets.delete(SECRET_KEYS.gemini);
     vscode.window.showInformationMessage('Cleared saved Conventionalize API keys.');
     return;
   }
@@ -230,14 +331,14 @@ async function handleSetApiKey(secrets: vscode.SecretStorage): Promise<void> {
 
   if (entered === undefined) return;
 
-  const trimmed = entered.trim();
-  if (!trimmed) {
+  const cleaned = normalizeSecretToken(entered);
+  if (!cleaned) {
     await secrets.delete(choice.keyName);
     vscode.window.showInformationMessage(`Removed saved ${choice.label} API key.`);
     return;
   }
 
-  await secrets.store(choice.keyName, trimmed);
+  await secrets.store(choice.keyName, cleaned);
   vscode.window.showInformationMessage(`Saved ${choice.label} API key securely.`);
 }
 
@@ -246,18 +347,24 @@ async function resolveApiKey(
   context: vscode.ExtensionContext,
   vsConfig: vscode.WorkspaceConfiguration
 ): Promise<string | undefined> {
-  if (provider !== 'gemini' && provider !== 'openai') {
+  if (provider !== 'claude' && provider !== 'openai' && provider !== 'gemini') {
     return undefined;
   }
 
   const secretKey = SECRET_KEYS[provider];
-  const stored = (await context.secrets?.get(secretKey))?.trim();
+  const stored = normalizeSecretToken(await context.secrets?.get(secretKey));
   if (stored) {
     return stored;
   }
 
-  const legacyConfigKey = provider === 'gemini' ? 'geminiApiKey' : 'openaiApiKey';
-  return vsConfig.get<string>(legacyConfigKey)?.trim() || undefined;
+  if (provider === 'claude') {
+    return (
+      normalizeSecretToken(vsConfig.get<string>('claudeApiKey')) ||
+      normalizeSecretToken(vsConfig.get<string>('anthropicApiKey'))
+    );
+  }
+  const configKey = provider === 'gemini' ? 'geminiApiKey' : 'openaiApiKey';
+  return normalizeSecretToken(vsConfig.get<string>(configKey));
 }
 
 export async function generateDraftForRepo(
@@ -338,7 +445,7 @@ async function handleGenerateCommit(
   }
 
   const vsConfig = vscode.workspace.getConfiguration('conventionalize');
-  const provider = (vsConfig.get<ProviderKind>('provider') || 'heuristic') as ProviderKind;
+  const provider = normalizeProvider(vsConfig.get<string>('provider'));
   const includeBody = vsConfig.get<boolean>('includeBody') ?? false;
   const autoCommitConfig = vsConfig.get<boolean>('autoCommit') ?? false;
   const willCommit = shouldCommitImmediately || autoCommitConfig;
@@ -402,7 +509,7 @@ async function handleGenerateCommit(
           `[${new Date().toISOString()}] provider=${result.providerUsed} fallback=${result.usedFallback} message="${formattedMessage.split('\n')[0]}"`
         );
         if (result.usedFallback && result.fallbackReason) {
-          notifyFallback(result.fallbackReason);
+          notifyFallback(result.fallbackReason, provider);
         }
 
         if (willCommit) {
@@ -441,8 +548,8 @@ async function handleGenerateCommit(
   );
 }
 
-function notifyFallback(reason: string): void {
-  if (/api key/i.test(reason)) {
+function notifyFallback(reason: string, provider?: ProviderKind): void {
+  if (/(?:api[- ]?key|x-api-key|unauthorized|authentication|\(401\)|\(403\))/i.test(reason)) {
     void vscode.window
       .showWarningMessage(
         `Conventionalize: ${reason} Used offline heuristic instead.`,
@@ -450,7 +557,7 @@ function notifyFallback(reason: string): void {
       )
       .then((choice) => {
         if (choice === 'Set API Key') {
-          return vscode.commands.executeCommand('conventionalize.setApiKey');
+          return vscode.commands.executeCommand('conventionalize.setApiKey', provider);
         }
         return undefined;
       });
@@ -467,88 +574,9 @@ async function generateWithProvider(
   parsedDiff: ParsedDiff,
   coreConfig: ConfigOptions,
   progress?: vscode.Progress<{ message?: string }>,
-  token?: vscode.CancellationToken,
+  _token?: vscode.CancellationToken,
   signal?: AbortSignal
 ): Promise<CommitGenerationResult> {
-  if (provider === 'vscode-lm') {
-    progress?.report({ message: 'Querying VS Code Language Model...' });
-    return generateWithVSCodeLM(
-      parsedDiff,
-      coreConfig.ticketPrefix,
-      coreConfig.defaultScope,
-      coreConfig.maxDiffChars,
-      coreConfig.model,
-      token
-    );
-  }
-
   progress?.report({ message: `Generating message (${provider})...` });
   return generateCommitResult(parsedDiff, coreConfig, signal);
-}
-
-async function generateWithVSCodeLM(
-  diff: ParsedDiff,
-  ticketPrefix?: string,
-  defaultScope?: string,
-  maxDiffChars = 6000,
-  configuredModel?: string,
-  externalToken?: vscode.CancellationToken
-): Promise<CommitGenerationResult> {
-  const makeFallback = (reason: string): CommitGenerationResult => ({
-    commit: applyDefaultScope(classifyDiff(diff, ticketPrefix), defaultScope),
-    providerUsed: 'heuristic',
-    usedFallback: true,
-    fallbackReason: reason,
-  });
-
-  if (typeof (vscode as any).lm?.selectChatModels !== 'function') {
-    return makeFallback('VS Code Language Model API is unavailable in this editor version.');
-  }
-
-  const localTokenSource = externalToken ? undefined : new vscode.CancellationTokenSource();
-  const requestToken = externalToken || localTokenSource!.token;
-
-  try {
-    let models = configuredModel?.trim()
-      ? await (vscode as any).lm.selectChatModels({ family: configuredModel.trim() })
-      : await (vscode as any).lm.selectChatModels({ vendor: 'copilot' });
-
-    if (!models || models.length === 0) {
-      models = await (vscode as any).lm.selectChatModels();
-    }
-
-    if (!models || models.length === 0) {
-      return makeFallback('No VS Code language models available (Copilot inactive or signed out).');
-    }
-
-    const selectedModel = models[0];
-    const prompt =
-      'You are a Git commit expert. Generate a single-line Conventional Commit header ' +
-      '(type(scope): concise subject) based on this git diff:\n\n' +
-      diff.rawDiff.slice(0, maxDiffChars);
-
-    const messages = [vscode.LanguageModelChatMessage.User(prompt)];
-    const response = await selectedModel.sendRequest(messages, {}, requestToken);
-
-    let rawText = '';
-    for await (const fragment of response.text) {
-      rawText += fragment;
-    }
-
-    const commit = parseRawLLMResponse(rawText.trim(), diff, ticketPrefix, defaultScope);
-    return {
-      commit,
-      providerUsed: 'vscode-lm',
-      usedFallback: false,
-    };
-  } catch (err) {
-    if (requestToken.isCancellationRequested) {
-      const abortErr = new Error('Cancelled');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-    return makeFallback((err as Error).message || 'VS Code Language Model request failed.');
-  } finally {
-    localTokenSource?.dispose();
-  }
 }

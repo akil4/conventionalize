@@ -1,7 +1,7 @@
 {
   "name": "conventionalize-vscode",
   "displayName": "Conventionalize: Conventional Commits Generator",
-  "description": "Generate Conventional Commits from staged diffs using offline heuristics, VS Code Language Models (Copilot), Gemini, or OpenAI.",
+  "description": "Generate Conventional Commits from staged diffs using offline heuristics, Claude, ChatGPT, or Gemini.",
   "version": "1.1.1",
   "publisher": "akil4",
   "license": "MIT",
@@ -31,7 +31,9 @@
     "commit",
     "conventional-commits",
     "scm",
-    "copilot",
+    "claude",
+    "chatgpt",
+    "gemini",
     "ai",
     "diff"
   ],
@@ -132,29 +134,46 @@
           "type": "string",
           "enum": [
             "heuristic",
-            "vscode-lm",
-            "gemini",
-            "openai"
+            "claude",
+            "openai",
+            "gemini"
+          ],
+          "enumDescriptions": [
+            "Heuristic (Offline rule engine, no API key required)",
+            "Claude (Anthropic API)",
+            "ChatGPT (OpenAI API)",
+            "Gemini (Google AI API)"
           ],
           "default": "heuristic",
-          "description": "Provider engine: 'heuristic' (instant local rules), 'vscode-lm' (built-in GitHub Copilot), 'gemini' (Google Gemini), or 'openai' (OpenAI)."
+          "description": "Provider engine: 'heuristic' (offline), 'claude' (Anthropic), 'openai' (ChatGPT), or 'gemini' (Google Gemini)."
         },
-        "conventionalize.geminiApiKey": {
+        "conventionalize.claudeApiKey": {
           "type": "string",
           "default": "",
-          "description": "Legacy setting for Google Gemini API key.",
-          "markdownDeprecationMessage": "Use the `Conventionalize: Set API Key` command to store keys securely in VS Code SecretStorage."
+          "description": "Claude (Anthropic) API key."
         },
         "conventionalize.openaiApiKey": {
           "type": "string",
           "default": "",
-          "description": "Legacy setting for OpenAI API key.",
-          "markdownDeprecationMessage": "Use the `Conventionalize: Set API Key` command to store keys securely in VS Code SecretStorage."
+          "description": "ChatGPT (OpenAI) API key."
+        },
+        "conventionalize.geminiApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Google Gemini API key."
         },
         "conventionalize.model": {
           "type": "string",
           "default": "",
-          "description": "Optional LLM model override (leave blank for provider default: gemini-3.7-flash for Gemini, gpt-4o-mini for OpenAI, or Copilot default for vscode-lm)."
+          "description": "Optional model override (leave blank for Auto; live available models for your Claude, ChatGPT, or Gemini key are pulled automatically in the panel).",
+          "examples": [
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+            "gpt-6.2-sol",
+            "gpt-6-luna",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash"
+          ]
         },
         "conventionalize.ticketPrefix": {
           "type": "string",

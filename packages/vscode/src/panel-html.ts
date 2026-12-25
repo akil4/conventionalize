@@ -1,6 +1,6 @@
-import { ConventionalCommitType } from '@conventionalize/core/pure';
+import { AvailableModelInfo, ConventionalCommitType } from '@conventionalize/core/pure';
 
-export type ProviderKind = 'heuristic' | 'vscode-lm' | 'gemini' | 'openai';
+export type ProviderKind = 'heuristic' | 'claude' | 'openai' | 'gemini';
 
 export interface PanelFileSummary {
   filename: string;
@@ -29,6 +29,11 @@ export interface PanelState {
   totalAdditions: number;
   totalDeletions: number;
   provider: ProviderKind;
+  model: string;
+  availableModels: AvailableModelInfo[];
+  modelsSource: 'live' | 'fallback';
+  modelsLoading: boolean;
+  modelsError?: string;
   hasApiKey: boolean;
   includeBody: boolean;
   isGenerating: boolean;
@@ -54,6 +59,8 @@ export type WebviewToExtensionMessage =
       includeBody: boolean;
     }
   | { type: 'setProvider'; provider: ProviderKind }
+  | { type: 'setModel'; model: string }
+  | { type: 'refreshModels' }
   | { type: 'setApiKey' }
   | { type: 'openSettings' }
   | { type: 'switchRepo' }
@@ -266,13 +273,23 @@ export function renderPanelHtml(cspSource: string, nonce: string): string {
       <div class="row">
         <select id="providerSelect" aria-label="Commit generation provider">
           <option value="heuristic">Heuristic (Offline)</option>
-          <option value="vscode-lm">VS Code LM (Copilot)</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="openai">OpenAI</option>
+          <option value="claude">Claude</option>
+          <option value="openai">ChatGPT</option>
+          <option value="gemini">Gemini</option>
         </select>
         <button id="setKeyBtn" class="secondary hidden" type="button">Set Key</button>
       </div>
       <div id="keyHint" class="muted hidden"></div>
+    </div>
+
+    <div id="modelWrap" class="stack hidden">
+      <label class="label" for="modelSelect">Model</label>
+      <div class="row">
+        <select id="modelSelect" aria-label="LLM model"></select>
+        <button id="refreshModelsBtn" class="ghost" type="button" title="Refresh available models">&#x21bb;</button>
+      </div>
+      <input id="modelInput" class="hidden" type="text" placeholder="Custom model ID (e.g. gemini-4-hydrogen)">
+      <div id="modelHint" class="muted hidden"></div>
     </div>
 
     <div id="emptyNotice" class="banner hidden"></div>
@@ -349,6 +366,11 @@ export function renderPanelHtml(cspSource: string, nonce: string): string {
         providerSelect: document.getElementById('providerSelect'),
         setKeyBtn: document.getElementById('setKeyBtn'),
         keyHint: document.getElementById('keyHint'),
+        modelWrap: document.getElementById('modelWrap'),
+        modelSelect: document.getElementById('modelSelect'),
+        refreshModelsBtn: document.getElementById('refreshModelsBtn'),
+        modelInput: document.getElementById('modelInput'),
+        modelHint: document.getElementById('modelHint'),
         emptyNotice: document.getElementById('emptyNotice'),
         warningNotice: document.getElementById('warningNotice'),
         errorNotice: document.getElementById('errorNotice'),
@@ -418,19 +440,102 @@ export function renderPanelHtml(cspSource: string, nonce: string): string {
         toggle(el.filesList, true);
       }
 
+      let lastModelsSignature = '';
+      let customModelActive = false;
+      let modelInputTimer = null;
+
+      function getAutoModelLabel(state) {
+        const firstLive = state.modelsSource === 'live' && state.availableModels && state.availableModels[0];
+        if (firstLive) {
+          return 'Auto (' + firstLive.id + ')';
+        }
+        if (state.provider === 'claude') return 'Auto (claude-sonnet-5-6)';
+        if (state.provider === 'openai') return 'Auto (gpt-6.2-sol)';
+        return 'Auto (gemini-4-hydrogen)';
+      }
+
+      function syncModelControls(state) {
+        const showModels = state.provider !== 'heuristic';
+        toggle(el.modelWrap, showModels);
+        if (!showModels) {
+          lastModelsSignature = '';
+          customModelActive = false;
+          toggle(el.modelInput, false);
+          toggle(el.modelHint, false);
+          return;
+        }
+
+        const list = Array.isArray(state.availableModels) ? state.availableModels : [];
+        const autoLabel = getAutoModelLabel(state);
+        const sig = state.provider + '|' + state.modelsSource + '|' + autoLabel + '|' + list.map((m) => m.id).join(',');
+
+        if (lastModelsSignature !== sig && document.activeElement !== el.modelSelect) {
+          const items = [{ value: '', label: autoLabel }].concat(
+            list.map((m) => ({ value: m.id, label: m.label || m.id })),
+            [{ value: '__custom__', label: 'Custom model ID...' }]
+          );
+          const opts = items.map((item) => {
+            const opt = document.createElement('option');
+            opt.value = item.value;
+            opt.textContent = item.label;
+            return opt;
+          });
+          el.modelSelect.replaceChildren(...opts);
+          lastModelsSignature = sig;
+        }
+
+        el.refreshModelsBtn.disabled = Boolean(state.modelsLoading || state.isGenerating);
+
+        toggle(el.modelHint, true);
+        if (state.modelsLoading) {
+          el.modelHint.textContent = 'Pulling currently available models...';
+        } else if (state.modelsError) {
+          el.modelHint.textContent = 'Could not pull live models: ' + state.modelsError;
+        } else if (state.modelsSource === 'live') {
+          el.modelHint.textContent = 'Loaded ' + list.length + ' available model(s) from account.';
+        } else {
+          el.modelHint.textContent = 'Save an API key to pull available models for your account.';
+        }
+
+        const model = (state.model || '').trim();
+        const isListed = model === '' || list.some((item) => item.id === model);
+
+        if (document.activeElement === el.modelInput) {
+          toggle(el.modelInput, true);
+          return;
+        }
+
+        if (isListed && !customModelActive) {
+          if (document.activeElement !== el.modelSelect) {
+            el.modelSelect.value = model;
+          }
+          toggle(el.modelInput, false);
+        } else if (!isListed && model) {
+          customModelActive = true;
+          if (document.activeElement !== el.modelSelect) {
+            el.modelSelect.value = '__custom__';
+          }
+          el.modelInput.value = model;
+          toggle(el.modelInput, true);
+        } else {
+          toggle(el.modelInput, customModelActive);
+        }
+      }
+
       function applyState(state) {
         const hasRepo = Boolean(state.repoRoot);
         el.repoBadge.textContent = hasRepo ? state.repoName : 'No Git repository';
         toggle(el.switchRepoBtn, state.hasMultipleRepos);
 
         el.providerSelect.value = state.provider;
-        const needsKey = state.provider === 'gemini' || state.provider === 'openai';
+        syncModelControls(state);
+        const needsKey = state.provider !== 'heuristic';
         toggle(el.setKeyBtn, needsKey);
         toggle(el.keyHint, needsKey);
         if (needsKey) {
           el.keyHint.textContent = state.hasApiKey
-            ? 'API key configured in SecretStorage.'
-            : 'No API key set — Generate will use heuristic fallback.';
+            ? 'API key configured.'
+            : 'No API key set — click Set Key or add it in Settings.';
         }
 
         toggle(el.errorNotice, Boolean(state.errorMessage));
@@ -489,15 +594,53 @@ export function renderPanelHtml(cspSource: string, nonce: string): string {
         el.resetBtn.disabled = !hasRepo || state.isGenerating;
       }
 
+      function flushPendingModelInput() {
+        if (modelInputTimer) {
+          clearTimeout(modelInputTimer);
+          modelInputTimer = null;
+          vscode.postMessage({ type: 'setModel', model: el.modelInput.value.trim() });
+        }
+      }
+
       el.providerSelect.addEventListener('change', () => {
+        customModelActive = false;
         vscode.postMessage({ type: 'setProvider', provider: el.providerSelect.value });
       });
+      el.modelSelect.addEventListener('change', () => {
+        if (el.modelSelect.value === '__custom__') {
+          customModelActive = true;
+          toggle(el.modelInput, true);
+          el.modelInput.focus();
+          return;
+        }
+        customModelActive = false;
+        toggle(el.modelInput, false);
+        vscode.postMessage({ type: 'setModel', model: el.modelSelect.value });
+      });
+      el.modelInput.addEventListener('input', () => {
+        if (modelInputTimer) clearTimeout(modelInputTimer);
+        modelInputTimer = setTimeout(() => {
+          modelInputTimer = null;
+          vscode.postMessage({ type: 'setModel', model: el.modelInput.value.trim() });
+        }, 250);
+      });
+      el.modelInput.addEventListener('change', () => {
+        flushPendingModelInput();
+        vscode.postMessage({ type: 'setModel', model: el.modelInput.value.trim() });
+      });
+      el.refreshModelsBtn.addEventListener('click', () => vscode.postMessage({ type: 'refreshModels' }));
       el.setKeyBtn.addEventListener('click', () => vscode.postMessage({ type: 'setApiKey' }));
       el.settingsBtn.addEventListener('click', () => vscode.postMessage({ type: 'openSettings' }));
       el.switchRepoBtn.addEventListener('click', () => vscode.postMessage({ type: 'switchRepo' }));
       el.resetBtn.addEventListener('click', () => vscode.postMessage({ type: 'resetDraft' }));
-      el.generateBtn.addEventListener('click', () => vscode.postMessage({ type: 'generate', source: 'staged' }));
-      el.generateUnstagedBtn.addEventListener('click', () => vscode.postMessage({ type: 'generate', source: 'unstaged' }));
+      el.generateBtn.addEventListener('click', () => {
+        flushPendingModelInput();
+        vscode.postMessage({ type: 'generate', source: 'staged' });
+      });
+      el.generateUnstagedBtn.addEventListener('click', () => {
+        flushPendingModelInput();
+        vscode.postMessage({ type: 'generate', source: 'unstaged' });
+      });
       el.fillBtn.addEventListener('click', () => vscode.postMessage({ type: 'fillCommitBox' }));
       el.commitBtn.addEventListener('click', () => vscode.postMessage({ type: 'commit' }));
 

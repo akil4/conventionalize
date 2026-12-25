@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import inquirer from 'inquirer';
-import { getConfigPath, loadConfig, saveConfig } from '@conventionalize/core';
+import { getConfigPath, listProviderModels, loadConfig, saveConfig } from '@conventionalize/core';
 
 export async function handleConfigCommand(options: any): Promise<void> {
   const currentConfig = loadConfig();
@@ -13,47 +13,71 @@ export async function handleConfigCommand(options: any): Promise<void> {
 
   console.log(chalk.cyan('\nConfigure Conventionalize Settings\n'));
 
-  const answers = await inquirer.prompt([
+  const initialAnswers = await inquirer.prompt([
     {
       type: 'list',
       name: 'provider',
       message: 'Select Commit Generation Provider:',
-      default: currentConfig.provider,
+      default: ['claude', 'openai', 'gemini'].includes(currentConfig.provider)
+        ? currentConfig.provider
+        : 'heuristic',
       choices: [
         { name: 'Heuristic Rule Engine (Fast, local, offline)', value: 'heuristic' },
-        { name: 'Google Gemini API (Gemini 3.7 Flash / 3.1 Pro / 3.5 Flash-Lite)', value: 'gemini' },
-        { name: 'OpenAI API (GPT-4o / GPT-4o-mini / o3-mini)', value: 'openai' },
+        { name: 'Claude (Anthropic API)', value: 'claude' },
+        { name: 'ChatGPT (OpenAI API)', value: 'openai' },
+        { name: 'Gemini (Google AI API)', value: 'gemini' },
       ],
     },
     {
       type: 'input',
       name: 'apiKey',
-      message: 'Enter API Key:',
-      default: currentConfig.apiKey || '',
-      when: (ans: any) => ans.provider !== 'heuristic',
-    },
-    {
-      type: 'list',
-      name: 'model',
-      message: 'Select AI Model:',
+      message: (ans: any) =>
+        `Enter ${ans.provider === 'claude' ? 'Claude' : ans.provider === 'openai' ? 'ChatGPT (OpenAI)' : 'Gemini'} API Key:`,
       default: (ans: any) =>
-        currentConfig.model || (ans.provider === 'gemini' ? 'gemini-3.7-flash' : 'gpt-4o-mini'),
-      choices: (ans: any) =>
-        ans.provider === 'gemini'
-          ? [
-              { name: 'Gemini 3.7 Flash (Recommended - Fastest & Most Accurate)', value: 'gemini-3.7-flash' },
-              { name: 'Gemini 3.5 Flash-Lite (Ultra Lightweight & Low Latency)', value: 'gemini-3.5-flash-lite' },
-              { name: 'Gemini 3.1 Pro (Deep Reasoning & Analysis)', value: 'gemini-3.1-pro' },
-              { name: 'Gemini 2.5 Flash', value: 'gemini-2.5-flash' },
-            ]
-          : [
-              { name: 'GPT-4o Mini (Recommended - Fast & Cheap)', value: 'gpt-4o-mini' },
-              { name: 'GPT-4o (High Accuracy)', value: 'gpt-4o' },
-              { name: 'GPT-4.5 Preview', value: 'gpt-4.5-preview' },
-              { name: 'o3-Mini (Reasoning Model)', value: 'o3-mini' },
-            ],
+        currentConfig.apiKeys?.[ans.provider as 'claude' | 'openai' | 'gemini'] ||
+        (currentConfig.provider === ans.provider ? currentConfig.apiKey || '' : ''),
       when: (ans: any) => ans.provider !== 'heuristic',
     },
+  ]);
+
+  let selectedModel: string | undefined =
+    initialAnswers.provider === currentConfig.provider ? currentConfig.model : '';
+  if (initialAnswers.provider !== 'heuristic') {
+    console.log(chalk.gray('Fetching currently available models for your key...'));
+    const discovered = await listProviderModels(initialAnswers.provider, initialAnswers.apiKey);
+    if (discovered.error) {
+      console.log(chalk.yellow(`Warning: ${discovered.error}. Showing default models.`));
+    }
+
+    const modelChoices = [
+      ...discovered.models.map((m) => ({
+        name: m.description ? `${m.label} — ${m.description}` : m.label,
+        value: m.id,
+      })),
+      { name: 'Enter custom model ID...', value: '__custom__' },
+    ];
+    const defaultModel = selectedModel || discovered.models[0]?.id || '';
+
+    const modelAnswer = await inquirer.prompt([
+      {
+        type: 'list',
+        name: 'model',
+        message: 'Select Model:',
+        default: modelChoices.some((c) => c.value === defaultModel) ? defaultModel : '__custom__',
+        choices: modelChoices,
+      },
+      {
+        type: 'input',
+        name: 'customModel',
+        message: 'Enter model ID:',
+        default: selectedModel || '',
+        when: (ans: any) => ans.model === '__custom__',
+      },
+    ]);
+    selectedModel = (modelAnswer.model === '__custom__' ? modelAnswer.customModel : modelAnswer.model)?.trim();
+  }
+
+  const trailingAnswers = await inquirer.prompt([
     {
       type: 'input',
       name: 'defaultScope',
@@ -74,13 +98,20 @@ export async function handleConfigCommand(options: any): Promise<void> {
     },
   ]);
 
+  const cleanKey = initialAnswers.apiKey?.trim() || undefined;
+  const updatedApiKeys = { ...(currentConfig.apiKeys || {}) };
+  if (initialAnswers.provider !== 'heuristic' && cleanKey) {
+    updatedApiKeys[initialAnswers.provider as 'claude' | 'openai' | 'gemini'] = cleanKey;
+  }
+
   saveConfig({
-    provider: answers.provider,
-    apiKey: answers.apiKey || undefined,
-    model: answers.model || (answers.provider === 'gemini' ? 'gemini-3.7-flash' : 'gpt-4o-mini'),
-    defaultScope: answers.defaultScope || undefined,
-    ticketPrefix: answers.ticketPrefix || undefined,
-    autoCopy: answers.autoCopy,
+    provider: initialAnswers.provider,
+    apiKey: cleanKey ?? currentConfig.apiKey,
+    apiKeys: updatedApiKeys,
+    model: initialAnswers.provider === 'heuristic' ? currentConfig.model : selectedModel || '',
+    defaultScope: trailingAnswers.defaultScope || undefined,
+    ticketPrefix: trailingAnswers.ticketPrefix || undefined,
+    autoCopy: trailingAnswers.autoCopy,
   });
 
   console.log(chalk.green('\nConfiguration updated successfully.'));

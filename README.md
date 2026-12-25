@@ -24,7 +24,7 @@ I wanted something in between: stage my changes, have it look at the actual diff
 2. Use the **Conventionalize** panel inside Source Control to switch engines or tweak `type`/`scope`/`subject`/`body` live, or click the **Sparkle** icon / Status Bar button / `Ctrl+Alt+C` (`Cmd+Alt+C`).
 3. Review in the panel or Source Control **Message** box and commit.
 
-If you have GitHub Copilot enabled in VS Code, it uses that. If not, it uses fast local heuristics (offline, zero API keys needed), or your own Gemini / OpenAI key saved via `Conventionalize: Set API Key`.
+If you want an AI model to write the message, pick **Claude**, **ChatGPT**, or **Gemini** and enter your API key via **Set Key** (`Conventionalize: Set API Key`). Otherwise it uses fast local heuristics offline with zero keys needed.
 
 ### In the terminal
 
@@ -74,7 +74,7 @@ Suggested Commit Message:
 When you run it, Conventionalize looks at the staged diff:
 
 1. **Default (Heuristic)**: Runs locally. Parses file paths, touched extensions, test frameworks, and patch keywords (`fix`, `bug`, etc.) to infer type and scope. Instant, works offline, needs no keys.
-2. **AI (Copilot / Gemini / OpenAI)**: If you prefer an LLM to read the diff and summarize the intent, set `provider` to `vscode-lm`, `gemini`, or `openai`.
+2. **AI (Claude / ChatGPT / Gemini)**: If you prefer an LLM to read the diff and summarize the intent, set `provider` to `claude`, `openai` (ChatGPT), or `gemini`.
 
 ---
 
@@ -85,14 +85,14 @@ Settings live in `~/.gcairc` for the CLI, or VS Code settings (`Ctrl+,` -> searc
 ```json
 {
   "provider": "heuristic",
-  "model": "gemini-3.7-flash",
+  "model": "",
   "ticketPrefix": "PROJ-123",
   "defaultScope": "core"
 }
 ```
 
-- `provider`: `heuristic`, `vscode-lm`, `gemini`, or `openai`.
-- `apiKey`: your Gemini or OpenAI API key (not needed for heuristic or VS Code Copilot).
+- `provider`: `heuristic`, `claude`, `openai` (ChatGPT), or `gemini`.
+- `apiKey`: your Claude, ChatGPT, or Gemini API key (not needed for heuristic).
 - `ticketPrefix`: automatically prepends Jira/Linear issue IDs (e.g. `[PROJ-123] feat: ...`).
 - `defaultScope`: fallback scope when changes span multiple folders.
 

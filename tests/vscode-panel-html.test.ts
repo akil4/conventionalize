@@ -21,9 +21,10 @@ describe('panel-html', () => {
     for (const type of ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert']) {
       expect(html).toContain(`value="${type}"`);
     }
-    for (const provider of ['heuristic', 'vscode-lm', 'gemini', 'openai']) {
+    for (const provider of ['heuristic', 'claude', 'openai', 'gemini']) {
       expect(html).toContain(`value="${provider}"`);
     }
+    expect(html).not.toContain('vscode-lm');
   });
 
   it('renders dynamic file lists and commit strings via textContent rather than innerHTML', () => {
@@ -33,5 +34,13 @@ describe('panel-html', () => {
     expect(scriptBody).not.toContain('.innerHTML');
     expect(scriptBody).toContain('.textContent');
     expect(scriptBody).toContain('acquireVsCodeApi()');
+    expect(html).toContain('id="modelSelect"');
+    expect(html).toContain('id="refreshModelsBtn"');
+    expect(html).toContain('id="modelInput"');
+    expect(html).toContain('id="modelHint"');
+    expect(scriptBody).toContain('claude-sonnet-5-6');
+    expect(scriptBody).toContain('gemini-4-hydrogen');
+    expect(scriptBody).toContain("type: 'setModel'");
+    expect(scriptBody).toContain("type: 'refreshModels'");
   });
 });

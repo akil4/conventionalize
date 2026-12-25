@@ -242,7 +242,7 @@ describe('ConventionalizeViewProvider', () => {
     await setupProvider([repo]);
 
     await messageListener!({ type: 'ready' });
-    await messageListener!({ type: 'setProvider', provider: 'vscode-lm' });
+    await messageListener!({ type: 'setProvider', provider: 'claude' });
     await messageListener!({
       type: 'updateDraft',
       commitType: 'feat',
@@ -254,7 +254,7 @@ describe('ConventionalizeViewProvider', () => {
       includeBody: true,
     });
 
-    expect(configUpdate).toHaveBeenCalledWith('provider', 'vscode-lm', 1);
+    expect(configUpdate).toHaveBeenCalledWith('provider', 'claude', 1);
     expect(configUpdate).toHaveBeenCalledWith('includeBody', true, 1);
   });
 
@@ -373,5 +373,93 @@ describe('ConventionalizeViewProvider', () => {
     await firstEdit;
 
     expect(lastState().commit.subject).toBe('typed faster');
+  });
+
+  it('persists model updates respecting workspace overrides and passes active provider on setApiKey', async () => {
+    const repo = makeRepo('/repos/a', 1, 0);
+    await setupProvider([repo]);
+
+    configValues.provider = 'gemini';
+    getConfiguration.mockImplementation(() => ({
+      get: (key: string) => configValues[key],
+      inspect: (key: string) => (key === 'model' ? { workspaceValue: 'old-model' } : undefined),
+      update: configUpdate,
+    }));
+
+    await messageListener!({ type: 'ready' });
+    await messageListener!({ type: 'setModel', model: 'gemini-3.8-flash' });
+    expect(configUpdate).toHaveBeenCalledWith('model', 'gemini-3.8-flash', 2);
+    expect(lastState().model).toBe('gemini-3.8-flash');
+
+    await messageListener!({ type: 'setApiKey' });
+    expect(executeCommand).toHaveBeenCalledWith('conventionalize.setApiKey', 'gemini');
+  });
+
+  it('clears stale unedited heuristic draft when switching provider to gemini', async () => {
+    const repo = makeRepo('/repos/a', 1, 0);
+    await setupProvider([repo]);
+
+    await messageListener!({ type: 'ready' });
+    expect(lastState().commit.subject).toContain('login');
+
+    await messageListener!({ type: 'setProvider', provider: 'gemini' });
+    expect(lastState().provider).toBe('gemini');
+    expect(lastState().commit.subject).toBe('');
+  });
+
+  it('pulls live available models on refreshModels and passes forceRefresh', async () => {
+    const { createRepoSelectionState } = await import('../packages/vscode/src/git-provider.js');
+    const { ConventionalizeViewProvider } = await import('../packages/vscode/src/panel-provider.js');
+
+    configValues.provider = 'gemini';
+    const listModels = vi.fn().mockResolvedValue({
+      models: [{ id: 'gemini-4-carbon', label: 'gemini-4-carbon' }],
+      source: 'live',
+    });
+
+    const provider = new ConventionalizeViewProvider({
+      context: { subscriptions: [], extensionUri: { fsPath: '/ext' } } as any,
+      selection: createRepoSelectionState(),
+      outputChannel: { appendLine: vi.fn(), show: vi.fn(), dispose: vi.fn() } as any,
+      getGitAPI: async () => ({ repositories: [makeRepo('/repos/a', 1, 0)], getRepository: () => null } as any),
+      resolveApiKey: async () => 'AIza-key',
+      listModels,
+      generateForRepo: vi.fn(),
+    });
+
+    provider.resolveWebviewView({
+      webview: {
+        options: {},
+        cspSource: 'https://vscode-cdn.net',
+        html: '',
+        postMessage: vi.fn(async (msg: any) => {
+          postedMessages.push(msg);
+          return true;
+        }),
+        onDidReceiveMessage: vi.fn((cb: any) => {
+          messageListener = cb;
+          return { dispose: vi.fn() };
+        }),
+      },
+      onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+    } as any);
+
+    await messageListener!({ type: 'ready' });
+    expect(listModels).toHaveBeenCalledWith('gemini', false);
+    expect(lastState().modelsSource).toBe('live');
+    expect(lastState().availableModels).toEqual([{ id: 'gemini-4-carbon', label: 'gemini-4-carbon' }]);
+
+    await messageListener!({ type: 'refreshModels' });
+    expect(listModels).toHaveBeenCalledWith('gemini', true);
+    expect(lastState().modelsLoading).toBe(false);
+  });
+
+  it('normalizes legacy removed providers like vscode-lm to heuristic safely', async () => {
+    const repo = makeRepo('/repos/a', 1, 0);
+    configValues.provider = 'vscode-lm';
+    await setupProvider([repo]);
+
+    await messageListener!({ type: 'ready' });
+    expect(lastState().provider).toBe('heuristic');
   });
 });

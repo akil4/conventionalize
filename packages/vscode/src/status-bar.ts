@@ -23,7 +23,15 @@ export function createStatusBarController(selection: RepoSelectionState): Status
 
     const stagedCount = repo.state.indexChanges?.length || 0;
     const unstagedCount = repo.state.workingTreeChanges?.length || 0;
-    const provider = vscode.workspace.getConfiguration('conventionalize').get<string>('provider') || 'heuristic';
+    const rawProvider = (vscode.workspace.getConfiguration('conventionalize').get<string>('provider') || 'heuristic').toLowerCase();
+    const provider =
+      rawProvider === 'claude' || rawProvider === 'anthropic'
+        ? 'claude'
+        : rawProvider === 'openai' || rawProvider === 'chatgpt'
+        ? 'openai'
+        : rawProvider === 'gemini' || rawProvider === 'google'
+        ? 'gemini'
+        : 'heuristic';
 
     if (stagedCount > 0) {
       item.text = `$(sparkle) Conventionalize (${stagedCount} staged)`;
