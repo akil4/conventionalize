@@ -1,49 +1,50 @@
 # conventionalize
 
-Reads your staged git diff and writes your conventional commit message for you.
+Conventionalize parses staged git diffs and generates Conventional Commit messages in VS Code and the terminal.
 
-Works as a **VS Code extension** (one-click button in the commit box) and a **terminal CLI**.
+## Why this exists
 
----
+Commit tools usually ask five interactive questions per commit, such as commitizen, or reject your message after you type it, such as commitlint. Conventionalize parses staged changes in git to suggest a complete commit header in one step.
 
-## Why I made this
+## VS Code extension
 
-Most git commit tools either:
-1. Make you answer 5 questions every single commit (`commitizen`, `git-cz`). Great in theory, annoying when you're committing 20 times a day.
-2. Complain *after* you already wrote the message (`commitlint`, `husky`).
+1. Open Source Control with `Ctrl+Shift+G` and stage your changes.
+2. Open the Conventionalize panel at the bottom of Source Control, select the sparkle icon in the Source Control title bar, click the status bar button, or press `Ctrl+Alt+C` on Windows and Linux and `Cmd+Alt+C` on macOS.
+3. Edit the commit type, scope, subject, breaking note, or body in the panel, then select Fill Commit Box or Commit.
 
-I wanted something in between: stage my changes, have it look at the actual diff, and suggest `type(scope): subject` in one step so I don't have to think about it.
+When nothing is staged, select Use Unstaged in the panel to draft from tracked working tree changes before staging.
 
----
+### Engines and API keys
 
-## Usage
+- **Offline heuristic.** Inspects modified file paths, file extensions, and added diff hunks with no network requests or API keys.
+- **Claude.** Sends the diff to the Anthropic Messages endpoint with your API key and loads active Claude models from `/v1/models`.
+- **ChatGPT.** Sends the diff to OpenAI Chat Completions with your API key and loads active chat models from `/v1/models`.
+- **Gemini.** Sends the diff to Google Gemini `generateContent` with your API key and loads active text models from `/v1beta/models`.
 
-### In VS Code
+Select Set Key in the panel, run `Conventionalize: Set API Key` from the Command Palette, or set a key in VS Code settings. Keys are saved in VS Code SecretStorage, and the model dropdown pulls active models available on your account tier.
 
-1. Open **Source Control** (`Ctrl+Shift+G`) and stage your changes.
-2. Use the **Conventionalize** panel inside Source Control to switch engines or tweak `type`/`scope`/`subject`/`body` live, or click the **Sparkle** icon / Status Bar button / `Ctrl+Alt+C` (`Cmd+Alt+C`).
-3. Review in the panel or Source Control **Message** box and commit.
+## Terminal CLI
 
-If you want an AI model to write the message, pick **Claude**, **ChatGPT**, or **Gemini** and enter your API key via **Set Key** (`Conventionalize: Set API Key`). Otherwise it uses fast local heuristics offline with zero keys needed.
-
-### In the terminal
+Run Conventionalize without installing it:
 
 ```bash
-# run without installing
 npx conventionalize
+```
 
-# or install globally
+Install it globally to run `conventionalize` or `gcai` from any repository:
+
+```bash
 npm install -g conventionalize
 ```
 
-Stage files, then run:
+Stage your changes and open the interactive prompt:
 
 ```bash
 git add .
 conventionalize
 ```
 
-It looks like this:
+Example terminal output:
 
 ```text
 conventionalize
@@ -62,25 +63,16 @@ Suggested Commit Message:
     Cancel
 ```
 
-#### Other handy CLI flags:
+CLI commands and flags:
 
-- `conventionalize --raw`: prints just the message to stdout (great for shell scripts or custom aliases).
-- `conventionalize hook install`: writes a `.git/hooks/prepare-commit-msg` so standard `git commit` auto-suggests messages.
-
----
-
-## How it works
-
-When you run it, Conventionalize looks at the staged diff:
-
-1. **Default (Heuristic)**: Runs locally. Parses file paths, touched extensions, test frameworks, and patch keywords (`fix`, `bug`, etc.) to infer type and scope. Instant, works offline, needs no keys.
-2. **AI (Claude / ChatGPT / Gemini)**: If you prefer an LLM to read the diff and summarize the intent, set `provider` to `claude`, `openai` (ChatGPT), or `gemini`.
-
----
+- `conventionalize --raw` prints the formatted commit header to standard output for shell scripts.
+- `conventionalize -u` scans tracked unstaged changes when no files are staged.
+- `conventionalize hook install` installs a `prepare-commit-msg` git hook that populates commit templates during `git commit`.
+- `conventionalize config` runs an interactive setup wizard that writes `~/.gcairc` and pulls live models for your provider and key.
 
 ## Configuration
 
-Settings live in `~/.gcairc` for the CLI, or VS Code settings (`Ctrl+,` -> search `conventionalize`):
+CLI settings live in `~/.gcairc`, and extension settings live under `conventionalize` in VS Code settings:
 
 ```json
 {
@@ -91,22 +83,21 @@ Settings live in `~/.gcairc` for the CLI, or VS Code settings (`Ctrl+,` -> searc
 }
 ```
 
-- `provider`: `heuristic`, `claude`, `openai` (ChatGPT), or `gemini`.
-- `apiKey`: your Claude, ChatGPT, or Gemini API key (not needed for heuristic).
-- `ticketPrefix`: automatically prepends Jira/Linear issue IDs (e.g. `[PROJ-123] feat: ...`).
-- `defaultScope`: fallback scope when changes span multiple folders.
-
----
+- `provider` selects `heuristic`, `claude`, `openai`, or `gemini`.
+- `model` overrides the model ID, or stays empty to choose the top active model for your account.
+- `apiKey` or per-provider `apiKeys` stores your Claude, ChatGPT, or Gemini key in `~/.gcairc`.
+- `ticketPrefix` prepends a ticket tag such as `[PROJ-123]` before generated subjects.
+- `defaultScope` supplies a fallback scope when changes span multiple folders.
 
 ## Project structure
 
-The repo is a minimal monorepo:
+The repository uses npm workspaces with three packages:
 
-- `packages/core`: pure diff parser + heuristic classifier (no heavy dependencies).
-- `packages/vscode`: the VS Code extension.
-- `packages/cli`: the terminal tool.
+- `packages/core` holds the diff parser, heuristic classifier, and provider API clients.
+- `packages/vscode` holds the VS Code Source Control panel, status bar controller, and extension manifest.
+- `packages/cli` holds the interactive terminal runner and git hook installer.
 
-### Building locally
+### Build from source
 
 ```bash
 git clone https://github.com/akil4/conventionalize.git
@@ -116,14 +107,12 @@ npm run build
 npm test
 ```
 
-To build the `.vsix` extension:
+Build the `.vsix` extension package:
 
 ```bash
 npm run package:vscode
 ```
 
----
-
 ## License
 
-MIT © akil4
+MIT

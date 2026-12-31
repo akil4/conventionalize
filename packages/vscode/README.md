@@ -1,38 +1,39 @@
 # Conventionalize for VS Code
 
-Generates Conventional Commit headers (`feat(core): subject`) directly from your staged git diff with one click.
+Conventionalize parses staged git diffs and generates Conventional Commit messages inside VS Code.
 
----
+## Usage
 
-## How it works
+1. Open Source Control with `Ctrl+Shift+G` and stage your changes.
+2. Open the Conventionalize panel at the bottom of Source Control to pick an engine, select an active model, and edit the commit type, scope, subject, breaking note, or body.
+3. Select Generate to update the draft and commit box, or select Fill Commit Box or Commit from the panel.
 
-1. Open **Source Control** (`Ctrl+Shift+G`) and stage your changes (`+` or `git add`).
-2. Use the collapsible **Conventionalize** panel at the bottom of Source Control to switch engines (`Heuristic`, `Claude`, `ChatGPT`, `Gemini`), pick a live model, edit `type`/`scope`/`subject`/`body`, and preview the commit — or click the **Sparkle (`✨`)** icon / Status Bar button / `Ctrl+Alt+C` (`Cmd+Alt+C` on macOS) for one-step generation.
-3. Click **Fill Commit Box** or **Commit** (or press `Ctrl+Enter` inside the Source Control **Message** box).
+You can trigger generation from the sparkle icon in the Source Control title bar, the status bar button, or `Ctrl+Alt+C` on Windows and Linux and `Cmd+Alt+C` on macOS. If no files are staged, select Use Unstaged in the panel to draft from tracked working tree changes.
 
----
+## Engines and API keys
 
-## AI & Offline modes
+- **Offline heuristic.** Inspects modified file paths, file extensions, and added diff hunks with no network requests or API keys.
+- **Claude.** Sends the diff to the Anthropic Messages endpoint with your API key and loads active Claude models from `/v1/models`.
+- **ChatGPT.** Sends the diff to OpenAI Chat Completions with your API key and loads active chat models from `/v1/models`.
+- **Gemini.** Sends the diff to Google Gemini `generateContent` with your API key and loads active text models from `/v1beta/models`.
 
-- **Offline Heuristics (default)**: Zero network calls, zero API keys. Classifies based on file paths, changed symbols, and diff hunks.
-- **Offline Heuristics (default)**: Zero network calls, zero API keys. Classifies based on file paths, changed symbols, and diff hunks.
-- **Claude / ChatGPT / Gemini**: Click **Set Key** in the panel (or run `Conventionalize: Set API Key` / set in VS Code Settings) to save your key in VS Code SecretStorage and automatically pull live available models for your account tier.
-
----
+Select Set Key in the panel, run `Conventionalize: Set API Key` from the Command Palette, or paste a key in VS Code settings. Keys are saved in VS Code SecretStorage, and the model dropdown pulls active models available on your account tier.
 
 ## Settings
 
-Search for `conventionalize` in VS Code settings (`Ctrl+,`):
+Search for `conventionalize` in VS Code settings:
 
-- `conventionalize.provider`: `heuristic`, `claude`, `openai` (ChatGPT), `gemini`.
-- `conventionalize.model`: optional model override (leave blank for Auto or pick from live available models in the panel).
-- `conventionalize.ticketPrefix`: optional ticket tag like `PROJ-123` (produces `feat(core): [PROJ-123] ...`).
-- `conventionalize.defaultScope`: fallback scope if multiple directories are modified.
-- `conventionalize.includeBody`: appends list of changed files and stats to the commit body.
-- `conventionalize.autoCommit`: commits immediately after generation (off by default).
-
----
+- `conventionalize.provider` selects `heuristic`, `claude`, `openai`, or `gemini`.
+- `conventionalize.model` overrides the model ID, or stays empty to choose the top active model returned for your account.
+- `conventionalize.claudeApiKey` stores a fallback Claude API key.
+- `conventionalize.openaiApiKey` stores a fallback ChatGPT API key.
+- `conventionalize.geminiApiKey` stores a fallback Gemini API key.
+- `conventionalize.ticketPrefix` prepends a ticket tag such as `[PROJ-123]` to generated subjects.
+- `conventionalize.defaultScope` provides a fallback scope when changes span multiple folders.
+- `conventionalize.includeBody` appends changed file counts and line statistics to the commit body.
+- `conventionalize.autoCommit` runs `git commit` after generation when triggered from the Command Palette, title icon, or status bar button.
+- `conventionalize.maxDiffChars` sets the maximum diff character count sent to an AI provider.
 
 ## License
 
-MIT © akil4
+MIT
